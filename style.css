@@ -1,0 +1,16 @@
+html, body { margin: 0; height: 100%; overflow: hidden; background: #f3f2f0; }
+body { font: 15px/1.45 -apple-system, system-ui, sans-serif; color: #4a4442; }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; outline: none; }
+canvas.over-chair { cursor: pointer; }
+canvas.dragging { cursor: grabbing; }
+#message { position: fixed; inset: 0; margin: auto; width: min(30rem, 80vw); height: fit-content; text-align: center; pointer-events: none; }
+[hidden] { display: none !important; }
+#panel { position: fixed; left: 0; right: 0; bottom: max(24px, env(safe-area-inset-bottom)); padding: 0 16px; text-align: center; pointer-events: none; }
+#buttons { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; }
+#hint { margin: 12px auto 0; width: fit-content; max-width: 34rem; padding: 6px 14px; border-radius: 6px; background: rgb(250 249 248 / .88); text-wrap: balance; }
+button { pointer-events: auto; min-height: 46px; padding: 0 24px; border-radius: 6px; font: inherit; font-weight: 600; cursor: pointer; touch-action: manipulation; border: 1px solid #5c1216; }
+#vr { background: #5c1216; color: #fff; }
+#vr:hover { background: #75191e; }
+.plain { background: #fff; color: #5c1216; }
+.plain:hover { background: #f8eeee; }
+button:focus-visible { outline: 3px solid #5c1216; outline-offset: 3px; }
