@@ -19,8 +19,8 @@ const BLOCKERS = [
   { c: [0.385, 0.816, -0.268], h: [0.03, 0.26, 0.125], tilt: -0.16 },  // 8 right wing
 ];
 
-class Builder {
-  constructor() { this.groups = [0, 1, 2].map(() => ({ pos: [], nor: [], uv: [], idx: [], part: [], cav: [], wear: [], hide: [] })); }
+export class Builder {
+  constructor(kinds = 3, corners = 4) { this.corners = corners; this.groups = Array.from({ length: kinds }, () => ({ pos: [], nor: [], uv: [], idx: [], part: [], cav: [], wear: [], hide: [] })); }
 
   // Adds a surface and gives it smooth normals, also across seams.
   add(kind, part, pos, uv, idx, cav, wear, lift) {
@@ -59,7 +59,7 @@ class Builder {
 
   // A padded box with rounded edges. `shape` may push points around.
   cushion(part, size, r, mid, shape, kind = LEATHER) {
-    const half = size.map((s) => s / 2), K = 4;
+    const half = size.map((s) => s / 2), K = this.corners;
     const lines = half.map((h, axis) => {
       const out = [], inner = h - r;
       for (let i = K; i > 0; i--) out.push([-inner, -r * Math.tan(Math.PI / 4 * i / K)]);
@@ -134,9 +134,23 @@ class Builder {
     }
     this.add(LEATHER, part, pos, uv, idx);
   }
+
+  // Hands over one finished shape per material.
+  finish() {
+    return this.groups.map((g) => {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(g.pos, 3));
+      geo.setAttribute('normal', new THREE.Float32BufferAttribute(g.nor, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(g.uv, 2));
+      geo.setAttribute('hide', new THREE.Float32BufferAttribute(g.hide, 2));
+      geo.setIndex(g.idx);
+      geo.userData = { part: g.part, cav: g.cav, wear: g.wear };
+      return geo;
+    });
+  }
 }
 
-const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+export const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 export function buildChair() {
   const B = new Builder();
@@ -263,16 +277,7 @@ export function buildChair() {
     B.turned(WOOD, -1, feet, 18, (p) => { p.x += x; p.z += z; });
   }
 
-  return B.groups.map((g) => {
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(g.pos, 3));
-    geo.setAttribute('normal', new THREE.Float32BufferAttribute(g.nor, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(g.uv, 2));
-    geo.setAttribute('hide', new THREE.Float32BufferAttribute(g.hide, 2));
-    geo.setIndex(g.idx);
-    geo.userData = { part: g.part, cav: g.cav, wear: g.wear };
-    return geo;
-  });
+  return B.finish();
 }
 
 // A small lion's head, pushed and pulled out of a dome.
@@ -313,10 +318,10 @@ const spread = (n) => Array.from({ length: n }, (_, i) => {
   return [Math.cos(a) * r, y, Math.sin(a) * r];
 });
 
-function blocked(px, py, pz, d, skip) {
-  for (let i = 0; i < BLOCKERS.length; i++) {
+function blocked(px, py, pz, d, skip, boxes) {
+  for (let i = 0; i < boxes.length; i++) {
     if (i === skip) continue;
-    const { c, h, tilt } = BLOCKERS[i];
+    const { c, h, tilt } = boxes[i];
     let ox = px - c[0], oy = py - c[1], oz = pz - c[2], dx = d[0], dy = d[1], dz = d[2];
     if (tilt) {
       const cs = Math.cos(tilt), sn = Math.sin(tilt);
@@ -333,7 +338,7 @@ function blocked(px, py, pz, d, skip) {
 }
 
 // How much of the surrounding light reaches each point.
-export function bakeAmbient(geo) {
+export function bakeAmbient(geo, boxes = BLOCKERS) {
   const dirs = spread(150), P = geo.attributes.position.array, N = geo.attributes.normal.array;
   const { part, cav } = geo.userData, out = new Float32Array(part.length);
   for (let i = 0; i < out.length; i++) {
@@ -343,7 +348,7 @@ export function bakeAmbient(geo) {
       const w = nx * d[0] + ny * d[1] + nz * d[2];
       if (w <= 0) continue;
       total += w;
-      if (blocked(x, y, z, d, part[i])) { sum += w * 0.06; continue; }
+      if (blocked(x, y, z, d, part[i], boxes)) { sum += w * 0.06; continue; }
       if (d[1] < 0) { // looking at the floor, which is dark underneath the chair
         const t = -y / d[1], fx = Math.abs(x + d[0] * t), fz = Math.abs(z + d[2] * t);
         sum += w * (0.12 + 0.88 * smooth(-0.15, 0.35, Math.max(fx - 0.42, fz - 0.4)));
@@ -355,11 +360,11 @@ export function bakeAmbient(geo) {
 }
 
 // How much of the main lamp reaches each point. `lamp` is in the chair's own directions.
-export function bakeLamp(geo, lamp) {
+export function bakeLamp(geo, lamp, boxes = BLOCKERS) {
   const P = geo.attributes.position.array, { part, cav } = geo.userData, out = new Float32Array(part.length);
   for (let i = 0; i < out.length; i++) {
     let lit = 0;
-    for (const d of lamp) if (!blocked(P[i * 3], P[i * 3 + 1], P[i * 3 + 2], d, part[i])) lit++;
+    for (const d of lamp) if (!blocked(P[i * 3], P[i * 3 + 1], P[i * 3 + 2], d, part[i], boxes)) lit++;
     out[i] = lit / lamp.length * cav[i];
   }
   return out;

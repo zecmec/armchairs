@@ -2,6 +2,7 @@
 // Everything runs inside the visitor's browser; nothing is sent anywhere.
 import * as THREE from './lib/three.module.js';
 import { buildChair, bakeAmbient, bakeLamp, leatherGrain, zebraStripes, hideHair } from './chair.js';
+import { makeTelevision } from './tv.js';
 import { LAMP, lampDirections, buildRoom, paintShadows, studioReflections } from './room.js';
 
 const STANDING_EYES = 1.62, SEATED_EYES = 1.17;
@@ -113,7 +114,17 @@ const chairs = [-1, 1].map((side) => {
 });
 const BOX = new THREE.Box3(new THREE.Vector3(-0.47, 0, -0.52), new THREE.Vector3(0.47, 1.14, 0.42));
 
-const followVisitor = buildRoom(scene, paintShadows(renderer, chairs.flatMap((c) => c.group.children)));
+// ---------- Television ----------
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+const tv = makeTelevision(shaded, lampDirections(24), calm.matches);
+scene.add(tv.group, tv.remote);
+tv.group.updateMatrixWorld(true);
+const tvInverse = tv.group.matrixWorld.clone().invert();
+// The remote waits on the arm of the right-hand chair.
+const remoteHome = new THREE.Vector3(1.05, 0.704, 0.392), remoteTurn = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0.62, 0));
+tv.remote.position.copy(remoteHome); tv.remote.quaternion.copy(remoteTurn);
+
+const followVisitor = buildRoom(scene, paintShadows(renderer, [...chairs.flatMap((c) => c.group.children), ...tv.solid]));
 
 // ---------- Marker on the floor ----------
 const markerPaint = new THREE.MeshBasicMaterial({ color: 0x7a1a1e, transparent: true, opacity: 0.75, depthWrite: false, toneMapped: false });
@@ -133,8 +144,8 @@ function highlight(chair) {
 
 // Keep people from standing inside a chair.
 function pushOut(p) {
-  for (const c of chairs) {
-    const dx = p.x - c.group.position.x, dz = p.z - c.group.position.z, d = Math.hypot(dx, dz), R = 0.72;
+  for (const { group, R } of [...chairs.map((c) => ({ group: c.group, R: 0.72 })), { group: tv.group, R: 0.62 }]) {
+    const dx = p.x - group.position.x, dz = p.z - group.position.z, d = Math.hypot(dx, dz);
     if (d < R) {
       if (d < 1e-3) p.z += R;
       else { p.x += dx / d * (R - d); p.z += dz / d * (R - d); }
@@ -160,13 +171,23 @@ function blendLeather(dt) {
 }
 $('leather').onclick = switchLeather;
 
+// ---------- Television sound ----------
+async function switchSound() {
+  const on = await tv.setSound(!tv.playing);
+  $('sound').textContent = on ? 'Mute TV' : 'TV sound on';
+  wake();
+}
+$('sound').onclick = switchSound;
+document.addEventListener('visibilitychange', () => { // hush when the page is put away
+  if (document.hidden && !inVR() && tv.playing) switchSound();
+});
+
 // ---------- Mouse, touch and keyboard ----------
 const me = { x: 0, z: 3.6, eyes: STANDING_EYES, yaw: 0, pitch: -0.16 };
 let seat = null, glide = null, awakeUntil = 0, owed = 0;
 // Keep drawing for a moment, and always at least a few pictures however slow the device.
 const wake = (ms = 250) => { owed = 4; awakeUntil = Math.max(awakeUntil, performance.now() + ms); };
 const inVR = () => renderer.xr.isPresenting;
-const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const touchScreen = matchMedia('(pointer: coarse)').matches;
 
 function glideTo(to) {
@@ -211,6 +232,9 @@ function pick(e) {
     const d = hit.distanceTo(localRay.origin);
     if (d < near) { near = d; best = { chair: c }; }
   }
+  localRay.copy(caster.ray).applyMatrix4(tvInverse);
+  if (localRay.intersectBox(tv.box, hit) && hit.distanceTo(localRay.origin) < near) { near = hit.distanceTo(localRay.origin); best = { tv: true }; }
+  if (caster.ray.distanceToPoint(tv.remote.position) < 0.07 && tv.remote.position.distanceTo(caster.ray.origin) < near + 0.6) best = { tv: true, remote: true };
   if (best) return best;
   if (caster.ray.intersectPlane(ground, hit) && hit.distanceTo(caster.ray.origin) < 25) return { floor: hit.clone() };
   return null;
@@ -218,7 +242,8 @@ function pick(e) {
 function hover(e) {
   const p = pick(e);
   highlight(p?.chair ?? null);
-  canvas.classList.toggle('over-chair', !!p?.chair);
+  tv.pointAt(p?.tv && !p.remote); tv.glow(p?.remote ? 0.5 : 0);
+  canvas.classList.toggle('over-chair', !!(p?.chair || p?.tv));
   marker.visible = !!p?.floor;
   if (p?.floor) marker.position.copy(pushOut(p.floor)).setY(0.004);
   wake();
@@ -264,11 +289,11 @@ const lift = (e) => {
   if (!fingers.size) canvas.classList.remove('dragging');
   if (e.type !== 'pointerup' || travelled >= 7 || multi || inVR()) return;
   const p = pick(e);
-  if (p?.chair) sit(p.chair); else if (p?.floor) walkTo(p.floor);
+  if (p?.tv) switchSound(); else if (p?.chair) sit(p.chair); else if (p?.floor) walkTo(p.floor);
 };
 canvas.addEventListener('pointerup', lift);
 canvas.addEventListener('pointercancel', lift);
-canvas.addEventListener('pointerleave', () => { marker.visible = false; highlight(null); wake(); });
+canvas.addEventListener('pointerleave', () => { marker.visible = false; highlight(null); tv.pointAt(false); tv.glow(0); wake(); });
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault();
   if (!inVR()) step(clamp(-e.deltaY * (e.deltaMode ? 20 : 1), -120, 120) * 0.003, 0);
@@ -282,6 +307,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'Digit1') sit(chairs[0]);
   if (e.code === 'Digit2') sit(chairs[1]);
   if (e.code === 'KeyZ' && !e.repeat) switchLeather();
+  if (e.code === 'KeyM' && !e.repeat) switchSound();
   if (e.code === 'Escape') standUp();
 });
 addEventListener('keyup', (e) => held.delete(e.code));
@@ -306,6 +332,8 @@ document.addEventListener("visibilitychange", () => wake());
 // If the device drops the 3D picture (after a long sleep, say), start afresh.
 canvas.addEventListener("webglcontextrestored", () => location.reload());
 
+let drawn = 0;
+const ears = new THREE.Vector3(), earsTurn = new THREE.Quaternion();
 function screenFrame(now, dt) {
   if (held.size) {
     let f = 0, s = 0;
@@ -321,7 +349,13 @@ function screenFrame(now, dt) {
   rig.position.set(me.x, 0, me.z); rig.rotation.y = 0;
   camera.position.set(0, me.eyes, 0); camera.rotation.set(me.pitch, me.yaw, 0);
   followVisitor(me.x, me.z);
-  if (now < awakeUntil || owed > 0) { owed--; renderer.render(scene, camera); } // rests when nothing changes
+  // Full speed while moving; otherwise about 30 pictures a second, enough for the television.
+  if (now < awakeUntil || owed > 0 || now - drawn > 31) {
+    owed--; drawn = now;
+    tv.update(now / 1000);
+    renderer.render(scene, camera);
+    tv.speaker.listen(camera.getWorldPosition(ears), camera.getWorldQuaternion(earsTurn));
+  }
 }
 
 // ---------- VR ----------
@@ -349,23 +383,58 @@ const hands = [0, 1].map((i) => {
   const ray = new THREE.Mesh(new THREE.CylinderGeometry(0.0008, 0.0022, 0.35, 6).rotateX(-Math.PI / 2).translate(0, 0, -0.24), new THREE.MeshBasicMaterial({ color: 0x7a1a1e, transparent: true, opacity: 0.45, toneMapped: false }));
   aim.add(ray);
   rig.add(aim, grip);
-  const h = { aim, grip, ray, source: null, trigger: false, stick: false, turned: false, home: false, swap: false };
+  const h = { aim, grip, ray, body: [body, top], source: null, trigger: false, stick: false, turned: false, home: false, swap: false, remote: false };
   aim.addEventListener('connected', (e) => { h.source = e.data; grip.visible = !e.data.hand; });
-  aim.addEventListener('disconnected', () => { h.source = null; h.trigger = h.stick = false; });
-  aim.addEventListener('selectstart', () => { h.trigger = true; });
+  aim.addEventListener('disconnected', () => { if (h.remote) putBack(h); h.source = null; h.trigger = h.stick = false; });
+  aim.addEventListener('selectstart', () => { if (h.remote || (h.source?.hand && canReach(h))) switchSound(); else h.trigger = true; });
+  aim.addEventListener('squeezestart', () => { if (canReach(h)) pickUp(h); });
+  aim.addEventListener('squeezeend', () => { if (h.remote) putBack(h); });
   aim.addEventListener('selectend', () => { if (h.trigger && aiming === h) land(); h.trigger = false; });
   return h;
 });
 let aiming = null, target = null;
 
+// ---------- Remote control in VR ----------
+const reach = new THREE.Vector3(), point = new THREE.Vector3(), turn = new THREE.Quaternion();
+let flying = null;
+// Close enough to grab, or pointed at from anywhere nearby.
+function canReach(h) {
+  if (hands.some((o) => o.remote)) return false;
+  h.aim.getWorldPosition(reach);
+  point.copy(tv.remote.position).sub(reach);
+  const far = point.length();
+  if (far < 0.28) return true;
+  reach.set(0, 0, -1).applyQuaternion(h.aim.getWorldQuaternion(turn));
+  return far < 4 && point.normalize().dot(reach) > 0.985;
+}
+function pickUp(h) {
+  h.remote = true; flying = null; tv.glow(0);
+  h.grip.add(tv.remote);
+  tv.remote.position.set(0, 0.012, -0.055); tv.remote.quaternion.identity();
+  for (const part of h.body) part.visible = false;
+}
+function putBack(h) {
+  h.remote = false;
+  scene.attach(tv.remote);
+  flying = { from: tv.remote.position.clone(), turn: tv.remote.quaternion.clone(), start: performance.now() };
+  for (const part of h.body) part.visible = true;
+}
+function flyHome(now) {
+  if (!flying) return;
+  const t = clamp((now - flying.start) / 450, 0, 1), k = t * t * (3 - 2 * t);
+  tv.remote.position.lerpVectors(flying.from, remoteHome, k); tv.remote.position.y += 0.15 * Math.sin(Math.PI * k);
+  tv.remote.quaternion.slerpQuaternions(flying.turn, remoteTurn, k);
+  if (t === 1) flying = null;
+}
+
 // A short written welcome, shown until the first jump.
 const card = (() => {
-  const c = document.createElement('canvas'); c.width = 1024; c.height = 400;
+  const c = document.createElement('canvas'); c.width = 1024; c.height = 560;
   const g = c.getContext('2d');
   g.fillStyle = '#5a4a48'; g.textAlign = 'center'; g.font = '600 46px system-ui, sans-serif';
-  ['Hold the trigger and point at the floor or a chair.', 'Let go to move there, or to sit down.', 'Push a thumbstick left or right to turn.', 'Press A or X to switch the chairs.'].forEach((t, i) => g.fillText(t, 512, 85 + i * 80, 1000));
+  ['Hold the trigger and point at the floor or a chair.', 'Let go to move there, or to sit down.', 'Push a thumbstick left or right to turn.', 'Press A or X to switch the chairs.', 'Squeeze the grip to hold the TV remote.', 'Then pull the trigger for sound.'].forEach((t, i) => g.fillText(t, 512, 85 + i * 80, 1000));
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 0.508), new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, toneMapped: false }));
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 0.711), new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, toneMapped: false }));
   m.visible = false; m.renderOrder = 6; scene.add(m);
   return m;
 })();
@@ -387,6 +456,7 @@ function jumpTo(spot, chair) {
 }
 function land() {
   if (!target || jump) return;
+  if (target.tv) { switchSound(); return; }
   if (target.chair) jumpTo(seatSpot(target.chair), target.chair);
   else jumpTo({ x: target.floor.x, z: target.floor.z }, null);
 }
@@ -403,6 +473,7 @@ function aimArc(h) {
     at.copy(from).addScaledVector(dir, t); at.y -= 4.9 * t * t;
     path.push(at.x, at.y, at.z);
     for (const c of chairs) if (c !== seat && BOX.containsPoint(local.copy(at).applyMatrix4(c.inverse))) target = { chair: c };
+    if (!target && tv.box.containsPoint(local.copy(at).applyMatrix4(tvInverse))) target = { tv: true };
     if (!target && at.y <= 0) target = { floor: pushOut(at.clone().setY(0)) };
   }
   const n = path.length / 3;
@@ -413,18 +484,20 @@ function aimArc(h) {
   }
   arc.instanceMatrix.needsUpdate = true;
   arc.visible = true;
+  tv.pointAt(!!target?.tv);
   highlight(target?.chair ?? null);
   marker.visible = !!target?.floor;
   if (target?.floor) marker.position.copy(target.floor).setY(0.004);
 }
 
-const euler = new THREE.Euler();
+const euler = new THREE.Euler(), headTurn = new THREE.Quaternion();
 function readHead(frame) {
   const pose = frame?.getViewerPose(renderer.xr.getReferenceSpace());
   if (!pose) return;
   const { position: p, orientation: o } = pose.transform;
   head.x = p.x; head.y = p.y; head.z = p.z;
   quat.set(o.x, o.y, o.z, o.w);
+  headTurn.copy(quat);
   head.yaw = euler.setFromQuaternion(quat, 'YXZ').y;
   head.ready = true;
 }
@@ -434,7 +507,7 @@ function vrFrame(now, dt, frame) {
   if (head.ready && pending) {
     place(pending);
     if (pending.welcome) {
-      card.position.set(pending.x - Math.sin(pending.yaw) * 1.7, seat ? 1.35 : 1.62, pending.z - Math.cos(pending.yaw) * 1.7);
+      card.position.set(pending.x - Math.sin(pending.yaw) * 1.7, seat ? 1.62 : 1.7, pending.z - Math.cos(pending.yaw) * 1.7);
       card.rotation.y = pending.yaw;
       card.visible = true;
     }
@@ -460,8 +533,10 @@ function vrFrame(now, dt, frame) {
   }
   if (!aiming || !(aiming.trigger || aiming.stick)) aiming = hands.find((h) => h.source && (h.trigger || h.stick)) ?? null;
   if (aiming && !jump) aimArc(aiming);
-  else { arc.visible = marker.visible = false; target = null; highlight(null); }
-  for (const h of hands) h.ray.visible = !!h.source && h !== aiming;
+  else { arc.visible = marker.visible = false; target = null; highlight(null); tv.pointAt(false); }
+  for (const h of hands) h.ray.visible = !!h.source && h !== aiming && !h.remote;
+  flyHome(now);
+  if (!hands.some((h) => h.remote)) tv.glow(hands.some((h) => h.source && canReach(h)) ? 0.6 : 0);
 
   if (jump) {
     const t = (now - jump.start) / 110;
@@ -482,12 +557,15 @@ function vrFrame(now, dt, frame) {
       else jumpTo(inFrontOf(seat), null);
     }
   }
+  tv.update(now / 1000);
+  tv.speaker.listen(at, quat.multiplyQuaternions(rig.quaternion, headTurn));
   renderer.render(scene, camera);
 }
 
 const vr = $('vr');
 let session = null, busy = false;
 async function enterVR() {
+  tv.speaker.ready(); // this click is our chance to unlock sound
   if (busy) return;
   if (session) { session.end(); return; }
   if (!window.isSecureContext) { $('hint').textContent = 'VR only works when the page address starts with https://'; return; }
@@ -521,8 +599,9 @@ function leftVR() {
   if (head.ready) { headWorld(at); me.x = at.x; me.z = at.z; me.yaw = rig.rotation.y + head.yaw; }
   if (seat) { me.x = seat.head.x; me.z = seat.head.z; }
   me.pitch = -0.1; me.eyes = seat ? SEATED_EYES : STANDING_EYES;
-  for (const h of hands) { h.trigger = h.stick = false; h.ray.visible = false; }
+  for (const h of hands) { if (h.remote) putBack(h); h.trigger = h.stick = false; h.ray.visible = false; }
   arc.visible = marker.visible = blink.visible = card.visible = false;
+  flying = null; tv.remote.position.copy(remoteHome); tv.remote.quaternion.copy(remoteTurn); tv.glow(0); tv.pointAt(false);
   jump = pending = aiming = target = null; highlight(null);
   showButtons();
   setTimeout(resize, 50); // the 3D library restores its own size first
