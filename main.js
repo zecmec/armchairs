@@ -2,7 +2,8 @@
 // Everything runs inside the visitor's browser; nothing is sent anywhere.
 import * as THREE from './lib/three.module.js';
 import { buildChair, bakeAmbient, bakeLamp, leatherGrain, zebraStripes, hideHair } from './chair.js';
-import { makeTelevision } from './tv.js';
+import { makeTelevision, KEYS as REMOTE_KEYS } from './tv.js';
+import { makeHands } from './hands.js';
 import { LAMP, lampDirections, buildRoom, paintShadows, studioReflections } from './room.js';
 
 const STANDING_EYES = 1.62, SEATED_EYES = 1.17;
@@ -374,17 +375,19 @@ const arc = new THREE.InstancedMesh(new THREE.SphereGeometry(0.007, 8, 6), new T
 arc.frustumCulled = false; arc.visible = false;
 scene.add(arc);
 
-const handle = new THREE.MeshStandardMaterial({ color: 0x5b5a5c, roughness: 0.6 });
+const bodies = makeHands(tv.keyTops); // right, left
 const hands = [0, 1].map((i) => {
   const aim = renderer.xr.getController(i), grip = renderer.xr.getControllerGrip(i);
-  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.016, 0.085, 4, 12).rotateX(Math.PI / 2).translate(0, 0, 0.025), handle);
-  const top = new THREE.Mesh(new THREE.SphereGeometry(0.025, 16, 10).scale(1, 0.75, 1.15).translate(0, 0.004, -0.035), handle);
-  grip.add(body, top);
+  const holder = new THREE.Group(); holder.visible = false; // sits in the palm, pointing where the controller points
   const ray = new THREE.Mesh(new THREE.CylinderGeometry(0.0008, 0.0022, 0.35, 6).rotateX(-Math.PI / 2).translate(0, 0, -0.24), new THREE.MeshBasicMaterial({ color: 0x7a1a1e, transparent: true, opacity: 0.45, toneMapped: false }));
   aim.add(ray);
-  rig.add(aim, grip);
-  const h = { aim, grip, ray, body: [body, top], source: null, trigger: false, stick: false, turned: false, home: false, swap: false, remote: false };
-  aim.addEventListener('connected', (e) => { h.source = e.data; grip.visible = !e.data.hand; });
+  rig.add(aim, grip, holder);
+  const h = { aim, grip, ray, holder, body: null, source: null, trigger: false, stick: false, turned: false, home: false, swap: false, remote: false, volume: false };
+  aim.addEventListener('connected', (e) => { h.source = e.data;
+    if (h.body) holder.remove(h.body.group);
+    h.body = e.data.hand ? null : bodies[e.data.handedness === 'left' ? 1 : 0]; // bare-hand tracking has no controller to follow
+    if (h.body) holder.add(h.body.group);
+  });
   aim.addEventListener('disconnected', () => { if (h.remote) putBack(h); h.source = null; h.trigger = h.stick = false; });
   aim.addEventListener('selectstart', () => { if (h.remote || (h.source?.hand && canReach(h))) switchSound(); else h.trigger = true; });
   aim.addEventListener('squeezestart', () => { if (canReach(h)) pickUp(h); });
@@ -408,16 +411,14 @@ function canReach(h) {
   return far < 4 && point.normalize().dot(reach) > 0.985;
 }
 function pickUp(h) {
-  h.remote = true; flying = null; tv.glow(0);
-  h.grip.add(tv.remote);
-  tv.remote.position.set(0, 0.012, -0.055); tv.remote.quaternion.identity();
-  for (const part of h.body) part.visible = false;
+  h.remote = true; h.stick = h.trigger = false; flying = null; tv.glow(0);
+  h.holder.add(tv.remote);
+  tv.remote.position.set(0, 0, 0); tv.remote.quaternion.identity();
 }
 function putBack(h) {
-  h.remote = false;
+  h.remote = false; tv.pressKey(-1, 0);
   scene.attach(tv.remote);
   flying = { from: tv.remote.position.clone(), turn: tv.remote.quaternion.clone(), start: performance.now() };
-  for (const part of h.body) part.visible = true;
 }
 function flyHome(now) {
   if (!flying) return;
@@ -427,12 +428,33 @@ function flyHome(now) {
   if (t === 1) flying = null;
 }
 
+// Moves each hand with its controller, and its fingers with the buttons.
+function moveHands(dt) {
+  for (const h of hands) {
+    h.holder.visible = !!h.source && h.grip.visible;
+    if (!h.source) continue;
+    h.holder.position.copy(h.grip.position); h.holder.quaternion.copy(h.aim.quaternion);
+    if (!h.body) continue;
+    const pad = h.source.gamepad, b = pad?.buttons ?? [], x = pad?.axes[2] ?? 0, y = pad?.axes[3] ?? 0;
+    const trigger = b[0]?.value ?? 0, squeeze = b[1]?.value ?? 0;
+    let key = -1;
+    if (h.remote) {
+      if (Math.abs(y) > 0.25 && Math.abs(y) > Math.abs(x)) key = y < 0 ? REMOTE_KEYS.louder : REMOTE_KEYS.quieter;
+      else if (trigger > 0.35) key = REMOTE_KEYS.mute;
+      else if (b[4]?.pressed) key = REMOTE_KEYS.chairs;
+    }
+    const thumbDown = !!(b[3]?.touched || b[4]?.touched || b[5]?.touched || b[3]?.pressed || b[4]?.pressed || b[5]?.pressed || Math.hypot(x, y) > 0.2);
+    const now = h.body.update(dt, { hold: h.remote, trigger, squeeze, key, thumbDown });
+    if (h.remote) tv.pressKey(now.key, now.press);
+  }
+}
+
 // A short written welcome, shown until the first jump.
 const card = (() => {
   const c = document.createElement('canvas'); c.width = 1024; c.height = 560;
   const g = c.getContext('2d');
   g.fillStyle = '#5a4a48'; g.textAlign = 'center'; g.font = '600 46px system-ui, sans-serif';
-  ['Hold the trigger and point at the floor or a chair.', 'Let go to move there, or to sit down.', 'Push a thumbstick left or right to turn.', 'Press A or X to switch the chairs.', 'Squeeze the grip to hold the TV remote.', 'Then pull the trigger for sound.'].forEach((t, i) => g.fillText(t, 512, 85 + i * 80, 1000));
+  ['Hold the trigger and point at the floor or a chair.', 'Let go to move there, or to sit down.', 'Push a thumbstick left or right to turn.', 'Press A or X to switch the chairs.', 'Squeeze the grip to hold the TV remote.', 'Trigger for sound, thumbstick for volume.'].forEach((t, i) => g.fillText(t, 512, 85 + i * 80, 1000));
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
   const m = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 0.711), new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, toneMapped: false }));
   m.visible = false; m.renderOrder = 6; scene.add(m);
@@ -516,9 +538,16 @@ function vrFrame(now, dt, frame) {
 
   for (const h of hands) {
     const pad = h.source?.gamepad, x = pad?.axes[2] ?? 0, y = pad?.axes[3] ?? 0;
-    if (!h.stick && y < -0.7 && Math.abs(x) < 0.5) h.stick = true;
+    if (h.remote) { // the hand with the remote changes the volume instead of moving
+      if (Math.abs(y) > 0.25 && Math.abs(y) > Math.abs(x)) {
+        tv.changeLevel(-y * dt * 0.55);
+        if (y < 0 && !h.volume && !tv.playing) switchSound(); // turning it up also un-mutes
+        h.volume = true;
+      } else if (Math.hypot(x, y) < 0.2) h.volume = false;
+    } else if (h.volume) h.volume = Math.hypot(x, y) > 0.2; // let the stick settle before it moves you again
+    else if (!h.stick && y < -0.7 && Math.abs(x) < 0.5) h.stick = true;
     else if (h.stick && Math.hypot(x, y) < 0.3) { if (aiming === h) land(); h.stick = false; }
-    if (!h.stick && !h.turned && Math.abs(x) > 0.7) {
+    if (!h.stick && !h.volume && !h.turned && Math.abs(x) > 0.7) {
       h.turned = true;
       headWorld(at);
       const eyes = seat ? at.y : undefined;
@@ -536,6 +565,7 @@ function vrFrame(now, dt, frame) {
   else { arc.visible = marker.visible = false; target = null; highlight(null); tv.pointAt(false); }
   for (const h of hands) h.ray.visible = !!h.source && h !== aiming && !h.remote;
   flyHome(now);
+  moveHands(dt);
   if (!hands.some((h) => h.remote)) tv.glow(hands.some((h) => h.source && canReach(h)) ? 0.6 : 0);
 
   if (jump) {
@@ -599,7 +629,7 @@ function leftVR() {
   if (head.ready) { headWorld(at); me.x = at.x; me.z = at.z; me.yaw = rig.rotation.y + head.yaw; }
   if (seat) { me.x = seat.head.x; me.z = seat.head.z; }
   me.pitch = -0.1; me.eyes = seat ? SEATED_EYES : STANDING_EYES;
-  for (const h of hands) { if (h.remote) putBack(h); h.trigger = h.stick = false; h.ray.visible = false; }
+  for (const h of hands) { if (h.remote) putBack(h); h.holder.visible = false; h.trigger = h.stick = false; h.ray.visible = false; }
   arc.visible = marker.visible = blink.visible = card.visible = false;
   flying = null; tv.remote.position.copy(remoteHome); tv.remote.quaternion.copy(remoteTurn); tv.glow(0); tv.pointAt(false);
   jump = pending = aiming = target = null; highlight(null);

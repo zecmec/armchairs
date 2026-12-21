@@ -93,20 +93,43 @@ export function buildTelevision() {
   return { shapes: B.finish(), glass };
 }
 
-export function buildRemote() {
-  const B = new Builder(6, 3);
-  const box = (kind, [x, y, z], size, r, mid) => B.cushion(-1, size, r, mid, (p) => { p.x += x; p.y += y; p.z += z; }, kind);
-  box(PANEL, [0, 0, 0], [0.054, 0.024, 0.142], 0.008, [2, 1, 4]);       // case; the business end points to -z
-  box(GOLD, [0, 0.0115, -0.012], [0.044, 0.003, 0.1], 0.0012, [1, 1, 1]);
-  for (let i = 0; i < 4; i++) box(i ? MASK : KNOB, [0, 0.0155, -0.046 + i * 0.022], [0.034, 0.009, 0.014], 0.0025, [1, 1, 1]);
-  box(MASK, [0, 0, -0.0705], [0.03, 0.012, 0.006], 0.002, [1, 1, 1]);
-  return B.finish();
+// Four keys, front to back: mute, louder, quieter, change the chairs.
+const KEY_Z = [-0.033, -0.014, 0.004, 0.022], KEY_TOP = 0.0205;
+export const KEYS = { mute: 0, louder: 1, quieter: 2, chairs: 3 };
+function buildRemote() {
+  const make = (parts) => { // several boxes, each with its own colour, as one shape
+    const B = new Builder(1, 3), g = B.groups[0], colours = [], c = new THREE.Color();
+    for (const [hex, [x, y, z], size, r, mid] of parts) {
+      const from = g.pos.length / 3;
+      B.cushion(-1, size, r, mid, (p) => { p.x += x; p.y += y; p.z += z; }, 0);
+      c.set(hex); for (let i = from; i < g.pos.length / 3; i++) colours.push(c.r, c.g, c.b);
+    }
+    const [s] = B.finish();
+    s.setAttribute('color', new THREE.Float32BufferAttribute(colours, 3));
+    return s;
+  };
+  const body = make([
+    ['#17120f', [0, 0, 0], [0.052, 0.024, 0.142], 0.008, [2, 1, 4]],        // the business end points to -z
+    ['#a98a55', [0, 0.0115, -0.002], [0.042, 0.003, 0.108], 0.0012, [1, 1, 1]],
+    ['#7c1014', [0, 0, -0.0705], [0.03, 0.012, 0.006], 0.002, [1, 1, 1]],
+  ]);
+  const cap = (hex, ink, marks) => make([
+    [hex, [0, -0.0045, 0], [0.032, 0.009, 0.0155], 0.0022, [1, 1, 1]],
+    ...marks.map(([x, z, w, d]) => [ink, [x, 0, z], [w, 0.0007, d], 0.0003, [1, 1, 1]]),
+  ]);
+  return { body, caps: [
+    cap('#9a1519', '#f3ece0', [[-0.004, 0, 0.0022, 0.007], [0.004, 0, 0.0022, 0.007]]),
+    cap('#d8cfbd', '#1c1614', [[0, 0, 0.009, 0.0022], [0, 0, 0.0022, 0.009]]),
+    cap('#d8cfbd', '#1c1614', [[0, 0, 0.009, 0.0022]]),
+    cap('#d8cfbd', '#1c1614', [[-0.009, 0, 0.0028, 0.011], [-0.003, 0, 0.0028, 0.011], [0.003, 0, 0.0028, 0.011], [0.009, 0, 0.0028, 0.011]]),
+  ] };
 }
 
 function withShading(shape, ambient, lit) {
   const geo = new THREE.BufferGeometry(), n = shape.attributes.position.count, bake = new Float32Array(n * 4);
   for (const k of ['position', 'normal', 'uv', 'hide']) geo.setAttribute(k, shape.attributes[k]);
   geo.setIndex(shape.index);
+  if (shape.attributes.color) geo.setAttribute('color', shape.attributes.color);
   for (let i = 0; i < n; i++) bake.set([ambient ? ambient[i] : 1, lit ? lit[i] : 1, shape.userData.cav[i], 0], i * 4);
   geo.setAttribute('bake', new THREE.BufferAttribute(bake, 4));
   return geo;
@@ -182,11 +205,11 @@ function paintBroadcast() {
 
 function screenMaterial(page) {
   return new THREE.ShaderMaterial({
-    uniforms: { page: { value: page.tex }, row: { value: 0 }, now: { value: 0 }, live: { value: new THREE.Vector2() }, sound: { value: 0 }, calm: { value: 0 }, glow: { value: 0 } },
+    uniforms: { page: { value: page.tex }, row: { value: 0 }, now: { value: 0 }, live: { value: new THREE.Vector2() }, sound: { value: 0 }, calm: { value: 0 }, glow: { value: 0 }, level: { value: 0 }, showLevel: { value: 0 } },
     vertexShader: `varying vec2 v; varying vec3 n, e; void main() { v = uv; vec4 p = modelViewMatrix * vec4(position, 1.0);
       n = normalMatrix * normal; e = -p.xyz; gl_Position = projectionMatrix * p; }`,
     fragmentShader: `
-      uniform sampler2D page; uniform float row, now, sound, calm, glow; uniform vec2 live;
+      uniform sampler2D page; uniform float row, now, sound, calm, glow, level, showLevel; uniform vec2 live;
       varying vec2 v; varying vec3 n, e;
       const float COLS = ${page.columns.toFixed(1)}, PER = ${page.perColumn.toFixed(1)}, ROWS = ${page.rows.toFixed(1)};
       float ink(vec2 px, vec2 dx, vec2 dy) { vec2 s = vec2(COLS * 1024.0, 4096.0); return textureGrad(page, px / s, dx / s, dy / s).r; }
@@ -212,6 +235,10 @@ function screenMaterial(page) {
           float g = floor(hash(cell.x * 13.1 + cell.y * 7.7 + floor(now * 1.5 + hash(cell.y))) * 16.0);
           dim = ink(vec2(g * 64.0 + in_.x * 64.0, 288.0 + in_.y * 64.0), dx * 1.8, dy * 1.6) * pow(head, 5.0) * 0.16 * (1.0 - calm);
         }
+        // Volume: ten blocks at the bottom right, shown while it is being changed
+        vec2 b = vec2((p.x - 560.0) / 38.0, (p.y - 712.0) / 32.0);
+        if (showLevel > 0.0 && b.x > 0.0 && b.x < 10.0 && b.y > 0.0 && b.y < 1.0)
+          words = showLevel * step(fract(b.x), 0.72) * (floor(b.x) + 0.5 < level * 10.0 ? 1.0 : 0.16);
         float light = words + dim;
         vec3 c = mix(vec3(0.05, 0.55, 0.04), vec3(0.20, 0.86, 0.09), words) * light + vec3(0.001, 0.011, 0.002);
         float lines = 0.86 + 0.14 * sin(p.y * 2.0944);
@@ -229,7 +256,8 @@ function screenMaterial(page) {
 
 // ---------- The announcer ----------
 function makeSpeaker() {
-  let ctx = null, voice, panner, volume;
+  let ctx = null, voice, panner, volume, level = 0.7, speaking = false;
+  const loudness = () => 3 * level * level; // ears hear in curves, not straight lines
   const place = new THREE.Vector3();
   function ready() { // must be started by a click, which browsers insist on
     if (ctx) { ctx.resume(); return; }
@@ -261,10 +289,15 @@ function makeSpeaker() {
     async on(at) {
       ready(); if (!ctx) return false;
       try { voice.currentTime = at; } catch { /* not loaded yet; it starts from the top */ }
-      volume.gain.cancelScheduledValues(ctx.currentTime); volume.gain.setTargetAtTime(1.5, ctx.currentTime, 0.12);
+      volume.gain.cancelScheduledValues(ctx.currentTime); speaking = true; volume.gain.setTargetAtTime(loudness(), ctx.currentTime, 0.12);
       try { await voice.play(); return true; } catch { return false; }
     },
-    off() { if (!ctx) return; volume.gain.cancelScheduledValues(ctx.currentTime); volume.gain.setTargetAtTime(0, ctx.currentTime, 0.03); voice.pause(); },
+    get level() { return level; },
+    set level(v) {
+      level = Math.min(1, Math.max(0, v));
+      if (ctx && speaking) { volume.gain.cancelScheduledValues(ctx.currentTime); volume.gain.setTargetAtTime(loudness(), ctx.currentTime, 0.04); }
+    },
+    off() { if (!ctx) return; speaking = false; volume.gain.cancelScheduledValues(ctx.currentTime); volume.gain.setTargetAtTime(0, ctx.currentTime, 0.03); voice.pause(); },
     listen(p, q) {
       if (!ctx) return;
       const l = ctx.listener; f.set(0, 0, -1).applyQuaternion(q); u.set(0, 1, 0).applyQuaternion(q);
@@ -295,18 +328,19 @@ export function makeTelevision(shaded, lampDirs, calm) {
   screen.uniforms.calm.value = calm ? 1 : 0;
   group.add(new THREE.Mesh(glass, screen));
 
-  const remote = new THREE.Group(), keys = [];
-  buildRemote().forEach((s, i) => {
-    if (!s.attributes.position.count) return;
-    const paint = [null, shaded({ color: 0x17120f, roughness: 0.45 }), paints[2].clone(), shaded({ color: 0xcfc6b4, roughness: 0.5 }), null, shaded({ color: 0x8c1518, roughness: 0.4 })][i];
-    if (i === 2) { paint.onBeforeCompile = paints[2].onBeforeCompile; paint.customProgramCacheKey = paints[2].customProgramCacheKey; }
-    paint.emissive.set(0x3d7a2c); paint.emissiveIntensity = 0; keys.push(paint);
-    remote.add(new THREE.Mesh(withShading(s), paint));
+  const remote = new THREE.Group(), made = buildRemote();
+  const plastic = shaded({ vertexColors: true, roughness: 0.42 });
+  plastic.emissive.set(0x3d7a2c); plastic.emissiveIntensity = 0;
+  remote.add(new THREE.Mesh(withShading(made.body), plastic));
+  const caps = made.caps.map((s, i) => {
+    const m = new THREE.Mesh(withShading(s), plastic);
+    m.position.set(0, KEY_TOP, KEY_Z[i]); remote.add(m);
+    return m;
   });
 
   const speaker = makeSpeaker();
   speaker.place.set(0, 0.2, -1.05);
-  let start = performance.now() / 1000, playing = false;
+  let start = performance.now() / 1000, playing = false, levelSeen = -10;
   const clock = () => ((performance.now() / 1000 - start) % LENGTH + LENGTH) % LENGTH;
 
   // Which row of the text belongs in the middle of the screen at a given second.
@@ -333,7 +367,10 @@ export function makeTelevision(shaded, lampDirs, calm) {
       } else { const t = speaker.time(); if (t !== null) start = performance.now() / 1000 - t; playing = false; speaker.off(); }
       return playing;
     },
-    glow(v) { for (const k of keys) k.emissiveIntensity = v; },
+    changeLevel(by) { speaker.level += by; levelSeen = performance.now() / 1000; },
+    glow(v) { plastic.emissiveIntensity = v; },
+    keyTops: KEY_Z.map((z) => new THREE.Vector3(0, KEY_TOP, z)),
+    pressKey(which, amount) { caps.forEach((c, i) => { c.position.y = KEY_TOP - (i === which ? 0.003 * amount : 0); }); },
     pointAt(on) { screen.uniforms.glow.value = on ? 1 : 0; },
     update(seconds) {
       let t = clock();
@@ -342,6 +379,7 @@ export function makeTelevision(shaded, lampDirs, calm) {
       u.row.value = rowAt(t);
       if (i < 0) u.live.value.set(-1, -1); else u.live.value.set(page.spans[i][0], page.spans[i][1]);
       u.now.value = seconds % 600; u.sound.value = playing ? 1 : 0;
+      u.level.value = speaker.level; u.showLevel.value = Math.min(1, Math.max(0, (levelSeen + 2.5 - performance.now() / 1000) * 2));
     },
   };
 }
