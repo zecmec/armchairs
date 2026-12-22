@@ -1,0 +1,47 @@
+{
+  "about": "Every item in the toolkit. Items are descriptions, never programs. Sizes are in metres [across, up, deep]; 'at' is the middle of a part; items stand on 0 and face +z. Paints: cover (the chosen leather or hide), colour (the chosen colour), wood, brass, glow.",
+  "items": [
+    { "id": "armchair", "name": "Wingback armchair", "kind": "seat", "maker": "Unimatrix", "seat": { "eyes": 1.17, "at": [0, -0.02] }, "parts": [ { "shape": "wingback" } ] },
+    { "id": "sofa", "name": "Club sofa", "kind": "seat", "maker": "Unimatrix", "seat": { "eyes": 1.15, "at": [0, 0] }, "parts": [
+      { "shape": "box", "size": [1.72, 0.2, 0.78], "at": [0, 0.2, 0], "paint": "cover", "round": 0.03 },
+      { "shape": "cushion", "size": [0.7, 0.17, 0.66], "at": [-0.353, 0.375, 0.06], "paint": "cover" },
+      { "shape": "cushion", "size": [0.7, 0.17, 0.66], "at": [0.353, 0.375, 0.06], "paint": "cover" },
+      { "shape": "cushion", "size": [0.71, 0.48, 0.2], "at": [-0.353, 0.62, -0.24], "turn": [-9, 0, 0], "paint": "cover" },
+      { "shape": "cushion", "size": [0.71, 0.48, 0.2], "at": [0.353, 0.62, -0.24], "turn": [-9, 0, 0], "paint": "cover" },
+      { "shape": "box", "size": [1.72, 0.62, 0.14], "at": [0, 0.5, -0.36], "paint": "cover", "round": 0.06 },
+      { "shape": "box", "size": [0.2, 0.5, 0.82], "at": [-0.8, 0.36, 0.01], "paint": "cover", "round": 0.08 },
+      { "shape": "box", "size": [0.2, 0.5, 0.82], "at": [0.8, 0.36, 0.01], "paint": "cover", "round": 0.08 },
+      { "shape": "cylinder", "size": [0.06, 0.11, 0.06], "at": [-0.8, 0.055, 0.34], "paint": "wood" }, { "shape": "cylinder", "size": [0.06, 0.11, 0.06], "at": [0.8, 0.055, 0.34], "paint": "wood" },
+      { "shape": "cylinder", "size": [0.06, 0.11, 0.06], "at": [-0.8, 0.055, -0.36], "paint": "wood" }, { "shape": "cylinder", "size": [0.06, 0.11, 0.06], "at": [0.8, 0.055, -0.36], "paint": "wood" } ] },
+    { "id": "footstool", "name": "Footstool", "kind": "seat", "maker": "Unimatrix", "seat": { "eyes": 1.12, "at": [0, 0] }, "parts": [
+      { "shape": "cushion", "size": [0.62, 0.17, 0.46], "at": [0, 0.345, 0], "paint": "cover" }, { "shape": "box", "size": [0.58, 0.06, 0.42], "at": [0, 0.24, 0], "paint": "wood" },
+      { "shape": "cylinder", "size": [0.045, 0.22, 0.045], "at": [-0.24, 0.11, 0.16], "paint": "wood" }, { "shape": "cylinder", "size": [0.045, 0.22, 0.045], "at": [0.24, 0.11, 0.16], "paint": "wood" },
+      { "shape": "cylinder", "size": [0.045, 0.22, 0.045], "at": [-0.24, 0.11, -0.16], "paint": "wood" }, { "shape": "cylinder", "size": [0.045, 0.22, 0.045], "at": [0.24, 0.11, -0.16], "paint": "wood" } ] },
+    { "id": "barstool", "name": "Bar stool", "kind": "seat", "maker": "Unimatrix", "seat": { "eyes": 1.45, "at": [0, 0] }, "parts": [
+      { "shape": "cylinder", "size": [0.38, 0.1, 0.38], "at": [0, 0.72, 0], "paint": "cover", "round": 0.04 }, { "shape": "cylinder", "size": [0.36, 0.03, 0.36], "at": [0, 0.66, 0], "paint": "brass" },
+      { "shape": "cylinder", "size": [0.055, 0.62, 0.055], "at": [0, 0.34, 0], "paint": "brass" }, { "shape": "ring", "size": [0.34, 0.022, 0.34], "at": [0, 0.27, 0], "paint": "brass" },
+      { "shape": "box", "size": [0.32, 0.012, 0.02], "at": [0, 0.27, 0], "paint": "brass" }, { "shape": "cylinder", "size": [0.42, 0.035, 0.42], "at": [0, 0.018, 0], "paint": "brass" } ] },
+    { "id": "sidechair", "name": "Side chair", "kind": "seat", "maker": "Unimatrix", "seat": { "eyes": 1.2, "at": [0, 0] }, "parts": [
+      { "shape": "cushion", "size": [0.46, 0.09, 0.44], "at": [0, 0.46, 0.01], "paint": "cover" }, { "shape": "box", "size": [0.46, 0.06, 0.44], "at": [0, 0.395, 0], "paint": "wood" },
+      { "shape": "cushion", "size": [0.4, 0.38, 0.07], "at": [0, 0.78, -0.235], "turn": [-8, 0, 0], "paint": "cover" },
+      { "shape": "box", "size": [0.04, 1.0, 0.04], "at": [-0.21, 0.5, -0.215], "turn": [-4, 0, 0], "paint": "wood" }, { "shape": "box", "size": [0.04, 1.0, 0.04], "at": [0.21, 0.5, -0.215], "turn": [-4, 0, 0], "paint": "wood" },
+      { "shape": "box", "size": [0.46, 0.06, 0.035], "at": [0, 0.98, -0.25], "paint": "wood" },
+      { "shape": "box", "size": [0.04, 0.38, 0.04], "at": [-0.2, 0.19, 0.19], "paint": "wood" }, { "shape": "box", "size": [0.04, 0.38, 0.04], "at": [0.2, 0.19, 0.19], "paint": "wood" } ] },
+    { "id": "bench", "name": "Long bench", "kind": "seat", "maker": "Unimatrix", "seat": { "eyes": 1.15, "at": [0, 0] }, "parts": [
+      { "shape": "cushion", "size": [1.5, 0.12, 0.42], "at": [0, 0.42, 0], "paint": "cover" }, { "shape": "box", "size": [1.5, 0.05, 0.42], "at": [0, 0.335, 0], "paint": "wood" },
+      { "shape": "box", "size": [0.07, 0.31, 0.38], "at": [-0.64, 0.155, 0], "paint": "wood" }, { "shape": "box", "size": [0.07, 0.31, 0.38], "at": [0.64, 0.155, 0], "paint": "wood" } ] },
+
+    { "id": "cube", "name": "Cube", "kind": "block", "maker": "Unimatrix", "parts": [ { "shape": "box", "size": [0.5, 0.5, 0.5], "at": [0, 0.25, 0], "paint": "colour" } ] },
+    { "id": "slab", "name": "Slab", "kind": "block", "maker": "Unimatrix", "parts": [ { "shape": "box", "size": [1, 0.125, 0.5], "at": [0, 0.0625, 0], "paint": "colour" } ] },
+    { "id": "panel", "name": "Wall panel", "kind": "block", "maker": "Unimatrix", "parts": [ { "shape": "box", "size": [1, 2, 0.125], "at": [0, 1, 0], "paint": "colour" } ] },
+    { "id": "beam", "name": "Beam", "kind": "block", "maker": "Unimatrix", "parts": [ { "shape": "box", "size": [1, 0.125, 0.125], "at": [0, 0.0625, 0], "paint": "colour" } ] },
+    { "id": "pillar", "name": "Pillar", "kind": "block", "maker": "Unimatrix", "parts": [ { "shape": "cylinder", "size": [0.25, 1, 0.25], "at": [0, 0.5, 0], "paint": "colour" } ] },
+    { "id": "ball", "name": "Ball", "kind": "block", "maker": "Unimatrix", "parts": [ { "shape": "ball", "size": [0.5, 0.5, 0.5], "at": [0, 0.25, 0], "paint": "colour" } ] },
+    { "id": "cone", "name": "Cone", "kind": "block", "maker": "Unimatrix", "parts": [ { "shape": "cone", "size": [0.5, 0.5, 0.5], "at": [0, 0.25, 0], "paint": "colour" } ] },
+    { "id": "ramp", "name": "Ramp", "kind": "block", "maker": "Unimatrix", "parts": [ { "shape": "ramp", "size": [0.5, 0.5, 0.5], "at": [0, 0.25, 0], "paint": "colour" } ] },
+    { "id": "ring", "name": "Ring", "kind": "block", "maker": "Unimatrix", "parts": [ { "shape": "ring", "size": [0.5, 0.0625, 0.5], "at": [0, 0.25, 0], "turn": [90, 0, 0], "paint": "colour" } ] },
+    { "id": "woodblock", "name": "Wooden block", "kind": "block", "maker": "Unimatrix", "parts": [ { "shape": "box", "size": [0.5, 0.25, 0.25], "at": [0, 0.125, 0], "paint": "wood" } ] },
+    { "id": "brassball", "name": "Brass ball", "kind": "block", "maker": "Unimatrix", "parts": [ { "shape": "ball", "size": [0.125, 0.125, 0.125], "at": [0, 0.0625, 0], "paint": "brass" } ] },
+    { "id": "glowcube", "name": "Glowing cube", "kind": "block", "maker": "Unimatrix", "parts": [ { "shape": "box", "size": [0.25, 0.25, 0.25], "at": [0, 0.125, 0], "paint": "glow" } ] }
+  ]
+}

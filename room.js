@@ -22,22 +22,27 @@ const AREA = 11; // metres of floor covered by the shadow picture
 export function buildRoom(scene, shadow) {
   // dark: how far the room has dimmed. glow: the light from the cinema screen. shade: how strong the shadows are.
   const dark = { value: 0 }, shade = { value: 1 }, glow = { value: new THREE.Color(0, 0, 0) }, screen = { value: new THREE.Vector3(4, -7, 0) };
+  // For people's own rooms. tint: the colour of the daylight. laid: whether there is a floor covering, and ground: its picture.
+  const tint = { value: new THREE.Color(1, 1, 1) }, laid = { value: 0 }, walled = { value: 0 }, tile = { value: 1 }, blank = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); blank.needsUpdate = true;
+  const ground = { value: blank };
   const sky = new THREE.Mesh(new THREE.SphereGeometry(200, 24, 16), new THREE.ShaderMaterial({
-    side: THREE.BackSide, depthWrite: false, uniforms: { dark },
+    side: THREE.BackSide, depthWrite: false, uniforms: { dark, tint },
     vertexShader: 'varying vec3 d; void main() { d = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader: `uniform float dark; varying vec3 d; void main() {
-      vec3 c = mix(${HORIZON}, vec3(0.985), smoothstep(0.0, 0.75, normalize(d).y)) * mix(1.0, 0.007, dark);
+    fragmentShader: `uniform float dark; uniform vec3 tint; varying vec3 d; void main() {
+      vec3 c = mix(${HORIZON}, vec3(0.985), smoothstep(0.0, 0.75, normalize(d).y)) * mix(1.0, 0.007, dark) * tint;
       ${DITHER} }`,
   }));
   const floor = new THREE.Mesh(new THREE.CircleGeometry(190, 48).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
-    uniforms: { shadow: { value: shadow }, dark, shade, glow, screen },
+    uniforms: { shadow: { value: shadow }, dark, shade, glow, screen, tint, laid, walled, tile, ground },
     vertexShader: 'varying vec2 w; void main() { vec4 p = modelMatrix * vec4(position, 1.0); w = p.xz; gl_Position = projectionMatrix * viewMatrix * p; }',
-    fragmentShader: `uniform sampler2D shadow; uniform float dark, shade; uniform vec3 glow, screen; varying vec2 w; void main() {
+    fragmentShader: `uniform sampler2D shadow, ground; uniform float dark, shade, laid, walled, tile; uniform vec3 glow, screen, tint; varying vec2 w; void main() {
       float r = length(w);
       vec3 c = mix(vec3(0.955, 0.952, 0.945), ${HORIZON}, smoothstep(0.5, 13.0, r));
+      vec3 cloth = texture2D(ground, w / tile).rgb;
+      c = mix(c, cloth, laid * max(walled, 1.0 - smoothstep(4.6, 7.0, r)));
       float light = texture2D(shadow, w / ${AREA.toFixed(1)} + 0.5).r;
       light = mix(1.0, light, shade); light = mix(light, 1.0, smoothstep(${(AREA * 0.36).toFixed(2)}, ${(AREA * 0.49).toFixed(2)}, r));
-      c *= mix(vec3(0.10, 0.078, 0.074), vec3(1.0), light) * mix(1.0, 0.007, dark);
+      c *= mix(vec3(0.10, 0.078, 0.074), vec3(1.0), light) * mix(1.0, 0.007, dark) * tint;
       vec2 away = vec2(max(abs(w.x) - screen.x, 0.0), w.y - screen.y);
       c += glow * light * dark * 0.34 / (1.0 + 0.11 * dot(away, away)) * smoothstep(-0.2, 1.2, away.y);
       ${DITHER} }`,
@@ -47,13 +52,15 @@ export function buildRoom(scene, shadow) {
   // Both follow the visitor, so there is never an edge to reach.
   const follow = (x, z) => { sky.position.set(x, 0, z); floor.position.set(x, 0, z); };
   follow.shadow = (picture) => { floor.material.uniforms.shadow.value = picture; };
-  Object.assign(follow, { dark, shade, glow });
+  Object.assign(follow, { dark, shade, glow, floor: { tint, laid, walled, tile, ground } });
   return follow;
 }
 
 // Flattens the chairs onto the floor from hundreds of light directions and averages
 // the result: true soft shadows, painted once into a picture.
-export function paintShadows(renderer, meshes) {
+export function paintShadows(renderer, meshes) { const p = shadowPainter(renderer, meshes); while (!p.step(1000)); return p.picture; }
+// The same, a little at a time, so that nothing stutters. step(n) does n directions and says whether it has finished.
+export function shadowPainter(renderer, meshes) {
   const SIZE = 1024, plain = { depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
   const one = new THREE.WebGLRenderTarget(SIZE, SIZE, plain);
   const sum = new THREE.WebGLRenderTarget(SIZE, SIZE, { ...plain, type: THREE.HalfFloatType });
@@ -96,21 +103,26 @@ export function paintShadows(renderer, meshes) {
     lights.push([new THREE.Vector3(Math.cos(a) * r, Math.sqrt(1 - r * r), Math.sin(a) * r), 0.6 / 240]);
   }
 
-  const oldAuto = renderer.autoClear;
-  renderer.autoClear = false;
+  let next = 0; const old = new THREE.Color();
+  return { picture: soft.texture, free: () => soft.dispose(), stop() { if (next <= lights.length) { next = Infinity; one.dispose(); sum.dispose(); soft.dispose(); } }, step(count) {
+  if (next > lights.length) return true;
+  const oldAuto = renderer.autoClear, target = renderer.getRenderTarget(), vr = renderer.xr.enabled, clear = renderer.getClearAlpha(); renderer.getClearColor(old);
+  renderer.xr.enabled = false; renderer.autoClear = false;
   renderer.setClearColor(0x000000, 0);
-  renderer.setRenderTarget(sum); renderer.clear();
-  for (const [dir, w] of lights) {
+  if (!next) { renderer.setRenderTarget(sum); renderer.clear(); }
+  const some = lights.slice(next, next + count); next += count;
+  for (const [dir, w] of some) {
     flat.uniforms.l.value.copy(dir); add.uniforms.w.value = w;
     renderer.setRenderTarget(one); renderer.clear(); renderer.render(casters, cam);
     renderer.setRenderTarget(sum); renderer.render(quadScene, cam);
   }
-  quad.material = finish;
-  renderer.setRenderTarget(soft); renderer.render(quadScene, cam);
-  renderer.setRenderTarget(null);
-  renderer.autoClear = oldAuto;
-  one.dispose(); sum.dispose(); flat.dispose(); add.dispose(); finish.dispose(); quad.geometry.dispose();
-  return soft.texture;
+  const over = next >= lights.length;
+  if (over) { quad.material = finish; renderer.setRenderTarget(soft); renderer.render(quadScene, cam); next = Infinity; }
+  renderer.setRenderTarget(target); renderer.setClearColor(old, clear);
+  renderer.autoClear = oldAuto; renderer.xr.enabled = vr;
+  if (over) { one.dispose(); sum.dispose(); flat.dispose(); add.dispose(); finish.dispose(); quad.geometry.dispose(); }
+  return over;
+  } };
 }
 
 // A little photo studio that only the leather "sees", to give it a gentle sheen.
