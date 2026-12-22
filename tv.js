@@ -94,7 +94,7 @@ export function buildTelevision() {
 }
 
 // Four keys, front to back: mute, louder, quieter, change the chairs.
-const KEY_Z = [-0.033, -0.014, 0.004, 0.022], KEY_TOP = 0.0205;
+const KEY_Z = [-0.033, -0.014, 0.004, 0.022], KEY_TOP = 0.0195;
 export const KEYS = { mute: 0, louder: 1, quieter: 2, chairs: 3 };
 function buildRemote() {
   const make = (parts) => { // several boxes, each with its own colour, as one shape
@@ -109,8 +109,8 @@ function buildRemote() {
     return s;
   };
   const body = make([
-    ['#17120f', [0, 0, 0], [0.052, 0.024, 0.142], 0.008, [2, 1, 4]],        // the business end points to -z
-    ['#a98a55', [0, 0.0115, -0.002], [0.042, 0.003, 0.108], 0.0012, [1, 1, 1]],
+    ['#17120f', [0, 0, 0], [0.044, 0.022, 0.142], 0.008, [2, 1, 4]],        // the business end points to -z
+    ['#a98a55', [0, 0.0105, -0.002], [0.037, 0.003, 0.108], 0.0012, [1, 1, 1]],
     ['#7c1014', [0, 0, -0.0705], [0.03, 0.012, 0.006], 0.002, [1, 1, 1]],
   ]);
   const cap = (hex, ink, marks) => make([
@@ -369,7 +369,6 @@ export function makeTelevision(shaded, lampDirs, calm) {
     },
     changeLevel(by) { speaker.level += by; levelSeen = performance.now() / 1000; },
     glow(v) { plastic.emissiveIntensity = v; },
-    keyTops: KEY_Z.map((z) => new THREE.Vector3(0, KEY_TOP, z)),
     pressKey(which, amount) { caps.forEach((c, i) => { c.position.y = KEY_TOP - (i === which ? 0.003 * amount : 0); }); },
     pointAt(on) { screen.uniforms.glow.value = on ? 1 : 0; },
     update(seconds) {

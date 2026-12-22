@@ -375,7 +375,7 @@ const arc = new THREE.InstancedMesh(new THREE.SphereGeometry(0.007, 8, 6), new T
 arc.frustumCulled = false; arc.visible = false;
 scene.add(arc);
 
-const bodies = makeHands(tv.keyTops); // right, left
+const bodies = makeHands(); // right, left
 const hands = [0, 1].map((i) => {
   const aim = renderer.xr.getController(i), grip = renderer.xr.getControllerGrip(i);
   const holder = new THREE.Group(); holder.visible = false; // sits in the palm, pointing where the controller points

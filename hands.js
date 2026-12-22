@@ -25,7 +25,7 @@ function segments() {
   });
   const t = THUMB.pts.map((p) => V(...p));
   chains.push([0, 1, 2].map((j) => ({ a: t[j], b: t[j + 1], ra: THUMB.r[j], rb: THUMB.r[j + 1] })));
-  palm.push({ a: V(0, 0, -0.004), b: V(0, 0.001, 0.06), ra: 0.0215, rb: 0.0225 });               // wrist
+  palm.push({ a: V(0, 0, -0.004), b: V(0, 0.001, 0.026), ra: 0.0215, rb: 0.0185 });               // wrist
   palm.push({ a: V(-0.016, -0.007, -0.03), b: V(-0.027, -0.006, -0.066), ra: 0.0135, rb: 0.0085 }); // ball of the thumb
   palm.push({ a: V(0.022, -0.006, -0.02), b: V(0.030, -0.006, -0.055), ra: 0.0125, rb: 0.0105 });  // heel of the hand
   return { palm, chains };
@@ -136,15 +136,22 @@ function makeBones(mirror) {
 }
 
 // ---------- Poses ----------
-const TIP = THUMB.pts.map((p) => V(...p)), LAST = TIP[2].distanceTo(TIP[3]);
 const turnE = new THREE.Euler(), turnQ = new THREE.Quaternion();
 function bend(h, bone, x, y = 0, z = 0) {
   h.bones[bone].quaternion.copy(h.rest[bone]).multiply(turnQ.setFromEuler(turnE.set(-x, y * h.side, z * h.side)));
 }
 function setThumb(h, t) { bend(h, 13, t[0], t[1], t[2]); bend(h, 14, t[3]); bend(h, 15, t[4]); }
 
-// How the hand sits around the remote: palm below and to one side, thumb over the top.
-export const HOLD = { roll: -2.35, yaw: 0.62, pitch: 0.10, centre: V(-0.012, -0.0265, -0.067) };
+// The grip on the remote. These numbers were worked out from the shapes of the hand and the
+// remote, so that the palm and fingertips touch it and nothing passes through. They belong to the
+// size of the remote and the places of its keys in tv.js: change one and the other must follow.
+const HOLD = {
+  roll: -2.0739, yaw: 0.6976, pitch: -0.2804, centre: V(-0.0356, -0.0476, -0.0382),
+  fingers: [[1.425, -0.14, 0.492, 0.864], [0.945, -0.14, 1.21, 0.605], [1.001, -0.035, 1.06, 0.725], [0.961, 0.14, 1.007, 0.446]],
+  over: [[-0.112, -0.072, 0.005, 0.82, 0.614], [-0.225, 0.075, -0.16, 0.98, 0.58], [-0.24, 0.188, -0.395, 0.92, 0.635], [-0.173, 0.315, -0.652, 0.728, 0.65]],
+  down: [[-0.107, -0.112, 0.05, 0.78, 1.054], [-0.245, 0.02, -0.16, 0.995, 0.975], [-0.25, 0.173, -0.385, 0.93, 1.03], [-0.178, 0.31, -0.662, 0.718, 1.055]],
+  rest: [-0.245, -0.065, -0.46, 0.985, 0.725],
+};
 const EMPTY = { roll: -1.35, yaw: 0.0, pitch: 0.12, centre: V(0, -0.028, -0.07) };
 function seat(h, how) {
   const q = new THREE.Quaternion().setFromAxisAngle(V(0, 0, 1), how.roll * h.side)
@@ -154,62 +161,29 @@ function seat(h, how) {
   h.root.position.copy(how.centre).setX(how.centre.x * h.side).applyQuaternion(q).negate();
 }
 
-// Finds a comfortable thumb position that touches a given spot on the remote.
-function reachFor(h, spot) {
-  const tip = V(0, 0, 0), low = [-0.6, -1.2, -1.1, -0.15, -0.1], high = [1.1, 1.2, 1.1, 1.25, 1.35], easy = [0.1, 0, 0, 0.25, 0.3];
-  const cost = (t) => {
-    setThumb(h, t); h.root.updateWorldMatrix(false, true);
-    tip.set(0, 0, -LAST).applyMatrix4(h.bones[15].matrixWorld);
-    let c = tip.distanceToSquared(spot) * 4e4; t.forEach((v, i) => { c += 0.02 * (v - easy[i]) ** 2; });
-    return c;
-  };
-  let t = easy.slice(), best = cost(t);
-  for (let step = 0.4; step > 0.003; step *= 0.6) for (let pass = 0, better = true; better && pass < 12; pass++) {
-    better = false;
-    for (let i = 0; i < 5; i++) for (const d of [step, -step]) {
-      const u = t.slice(); u[i] = clamp(u[i] + d, low[i], high[i]);
-      const c = cost(u); if (c < best - 1e-7) { best = c; t = u; better = true; }
-    }
-  }
-  cost(t);
-  return { pose: t, miss: tip.distanceTo(spot) };
-}
-
-export function makeHands(keyTops) {
+export function makeHands() {
   const shape = sculpt();
   const skin = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62 });
-  const cloth = new THREE.MeshStandardMaterial({ color: 0x0c0c0e, roughness: 0.5, side: THREE.DoubleSide });
-  const cuff = new THREE.LatheGeometry([[0.0275, 0], [0.0300, 0.001], [0.0305, 0.004], [0.0345, 0.055], [0.0385, 0.12], [0.0, 0.121]].map(([x, y]) => new THREE.Vector2(x, y)), 28)
-    .rotateX(Math.PI / 2).scale(1, 0.86, 1).translate(0, 0, 0.012);
-  let thumbs = null;
   return [1, -1].map((side) => {
     const h = { side, ...makeBones(side < 0) };
     const group = new THREE.Group(), mesh = new THREE.SkinnedMesh(toGeometry(shape, side < 0), skin);
     mesh.add(h.root); mesh.updateMatrixWorld(true);
     mesh.bind(new THREE.Skeleton(h.bones)); mesh.frustumCulled = false;
-    h.root.add(new THREE.Mesh(cuff, cloth));
     group.add(mesh);
-    if (!thumbs) { // work out the thumb once; the other hand mirrors it
-      seat(h, HOLD);
-      const pad = THUMB.r[3];
-      thumbs = keyTops.map((k) => ({ over: reachFor(h, k.clone().add(V(0, pad + 0.006, 0))), down: reachFor(h, k.clone().add(V(0, pad - 0.0025, 0))) }));
-      const mid = keyTops[1].clone().lerp(keyTops[2], 0.5);
-      thumbs.rest = reachFor(h, mid.add(V(0.003, pad + 0.009, 0)));
-    }
-    const now = { curl: FINGERS.map(() => 0.3), thumb: thumbs.rest.pose.slice(), press: 0, key: -1, until: 0 };
+    // each finger: first bend, sideways, second bend, last bend
+    const now = { fingers: FINGERS.map(() => [0.3, 0, 0.4, 0.3]), thumb: [0, 0, 0, 0.2, 0.2], press: 0, key: -1, until: 0 };
     let holding = null;
     return {
-      group, thumbs,
+      group, mesh,
       // trigger & squeeze: 0..1 from the controller. key: which remote key is wanted (-1 for none).
       update(dt, { hold, trigger, squeeze, key, thumbDown }) {
-        if (hold !== holding) { holding = hold; seat(h, hold ? HOLD : EMPTY); }
+        if (hold !== holding) { holding = hold; seat(h, hold ? HOLD : EMPTY); if (hold) { HOLD.fingers.forEach((v, i) => { now.fingers[i] = v.slice(); }); now.thumb = HOLD.rest.slice(); } }
         const ease = 1 - Math.exp(-dt * 22), quick = 1 - Math.exp(-dt * 30);
-        const want = hold ? [0.86 + 0.08 * trigger, 0.95, 0.98, 1.02] : [0.22 + 0.75 * trigger, 0.42 + 0.55 * squeeze, 0.48 + 0.5 * squeeze, 0.54 + 0.45 * squeeze];
-        want.forEach((w, i) => {
-          now.curl[i] += (w - now.curl[i]) * ease;
-          const c = now.curl[i], b = 1 + i * 3;
-          if (hold) { bend(h, b, 0.62 * c, [-0.02, 0, 0.02, 0.05][i]); bend(h, b + 1, 1.30 * c); bend(h, b + 2, 0.75 * c); }
-          else { bend(h, b, 1.25 * c, [0.02, 0, 0, 0.06][i]); bend(h, b + 1, 1.55 * c); bend(h, b + 2, 0.95 * c); }
+        now.fingers.forEach((f, i) => {
+          const c = i ? [0, 0.42, 0.48, 0.54][i] + 0.5 * squeeze : 0.22 + 0.75 * trigger;
+          const want = hold ? HOLD.fingers[i] : [1.25 * c, [0.02, 0, 0, 0.06][i], 1.55 * c, 0.95 * c];
+          want.forEach((v, j) => { f[j] += (v - f[j]) * ease; });
+          bend(h, 1 + i * 3, f[0], f[1]); bend(h, 2 + i * 3, f[2]); bend(h, 3 + i * 3, f[3]);
         });
         // The thumb goes to the key first, then presses
         const clock = performance.now();
@@ -217,12 +191,12 @@ export function makeHands(keyTops) {
         else if (clock > now.until) now.key = -1;
         let goal, close = 0;
         if (!hold) { goal = thumbDown ? [0.45, 0.25, 0, 0.5, 0.55] : [0.05, 0.1, 0, 0.15, 0.2]; now.key = -1; }
-        else if (now.key < 0) goal = thumbs.rest.pose;
+        else if (now.key < 0) goal = HOLD.rest;
         else {
-          const { over, down } = thumbs[now.key];
-          const off = Math.max(...over.pose.map((v, i) => Math.abs(v - now.thumb[i])));
+          const over = HOLD.over[now.key], down = HOLD.down[now.key];
+          const off = Math.max(...over.map((v, i) => Math.abs(v - now.thumb[i])));
           if (off < 0.22 || now.press > 0) now.press = Math.min(1, now.press + dt * 14);
-          goal = over.pose.map((v, i) => v + (down.pose[i] - v) * now.press); close = now.press;
+          goal = over.map((v, i) => v + (down[i] - v) * now.press); close = now.press;
         }
         goal.forEach((v, i) => { now.thumb[i] += (v - now.thumb[i]) * quick; });
         setThumb(h, now.thumb);
