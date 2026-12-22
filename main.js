@@ -4,7 +4,7 @@ import * as THREE from './lib/three.module.js';
 import { buildChair, bakeAmbient, bakeLamp, leatherGrain, zebraStripes, hideHair } from './chair.js';
 import { makeTelevision, KEYS as REMOTE_KEYS } from './tv.js';
 import { makeHands } from './hands.js';
-import { CHARACTERS, makeAvatar } from './avatars.js';
+import { CHARACTERS, makePerson } from './people.js';
 import { LAMP, lampDirections, buildRoom, paintShadows, studioReflections } from './room.js';
 
 const STANDING_EYES = 1.62, SEATED_EYES = 1.17;
@@ -185,27 +185,37 @@ document.addEventListener('visibilitychange', () => { // hush when the page is p
 });
 
 // ---------- Characters ----------
-// A stock character sits in whichever chair the visitor is not using.
-let character = null, chosen = -1;
+// Each character has a favourite chair, and moves to the other one if you take it.
+const CHOICES = [{ label: 'none', who: [] }, ...CHARACTERS.map((c) => ({ label: c.name, who: [c] })), { label: 'both', who: CHARACTERS }];
+let chosen = 0, people = [];
 const made = new Map(), visitor = new THREE.Vector3();
-function seatCharacter() {
-  if (!character) return;
-  const c = seat === chairs[0] ? chairs[1] : chairs[0];
-  character.group.position.copy(c.group.position); character.group.quaternion.copy(c.group.quaternion);
-  character.group.updateMatrixWorld(true);
+function seatPeople() {
+  const free = chairs.filter((c) => c !== seat);
+  people.forEach((p, i) => {
+    const c = people.length > 1 ? chairs[i] : free[0];
+    p.group.visible = c !== seat; // your own chair is yours
+    p.group.position.copy(c.group.position); p.group.quaternion.copy(c.group.quaternion); p.group.updateMatrixWorld(true);
+  });
 }
-function nextCharacter() {
-  chosen = chosen + 1 >= CHARACTERS.length ? -1 : chosen + 1;
-  const who = CHARACTERS[chosen];
-  $('character').textContent = `Character: ${who ? who.name : 'none'}`;
-  setTimeout(() => { // let the button change first; a new character takes a moment to make
-    if (CHARACTERS[chosen] !== who) return;
-    if (character) scene.remove(character.group);
-    if (who && !made.has(who.id)) made.set(who.id, makeAvatar(who));
-    character = who ? made.get(who.id) : null;
-    if (character) scene.add(character.group);
-    seatCharacter(); wake(600);
-  }, 40);
+const updatePeople = (now, eyes) => { for (const p of people) if (p.group.visible) p.update(now, eyes, calm.matches); };
+async function nextCharacter() {
+  chosen = (chosen + 1) % CHOICES.length;
+  const choice = CHOICES[chosen], button = $('character');
+  button.textContent = `Character: ${choice.label}`;
+  try {
+    const ready = await Promise.all(choice.who.map((w) => {
+      if (!made.has(w.id)) made.set(w.id, makePerson(w, document.documentElement.dataset.version));
+      return made.get(w.id);
+    }));
+    if (CHOICES[chosen] !== choice) return; // the button was pressed again meanwhile
+    for (const p of people) scene.remove(p.group);
+    people = ready;
+    for (const p of people) scene.add(p.group);
+    seatPeople(); wake(600);
+  } catch (e) {
+    console.warn(e); for (const w of choice.who) made.delete(w.id);
+    $('hint').textContent = 'That character could not be loaded. Please check the connection and try again.';
+  }
 }
 $('character').onclick = nextCharacter;
 
@@ -247,7 +257,7 @@ function glideTo(to) {
 }
 function sit(chair) {
   seat = chair; highlight(null); marker.visible = false;
-  seatCharacter();
+  seatPeople();
   glideTo({ x: chair.head.x, z: chair.head.z, eyes: SEATED_EYES, yaw: chair.yaw, pitch: -0.1 });
   showButtons();
 }
@@ -395,7 +405,7 @@ function screenFrame(now, dt) {
   if (glide) {
     const t = clamp((now - glide.start) / glide.time, 0, 1), k = t * t * (3 - 2 * t);
     for (const key in glide.to) me[key] = glide.from[key] + (glide.to[key] - glide.from[key]) * k;
-    if (t === 1) glide = null;
+    if (t === 1) { glide = null; seatPeople(); }
   }
   rig.position.set(me.x, 0, me.z); rig.rotation.y = 0;
   camera.position.set(0, me.eyes, 0); camera.rotation.set(me.pitch, me.yaw, 0);
@@ -404,7 +414,7 @@ function screenFrame(now, dt) {
   if (now < awakeUntil || owed > 0 || now - drawn > 31) {
     owed--; drawn = now;
     tv.update(now / 1000);
-    character?.update(now / 1000, camera.getWorldPosition(visitor), calm.matches);
+    updatePeople(now / 1000, camera.getWorldPosition(visitor));
     renderer.render(scene, camera);
     tv.speaker.listen(camera.getWorldPosition(ears), camera.getWorldQuaternion(earsTurn));
   }
@@ -624,7 +634,7 @@ function vrFrame(now, dt, frame) {
 
   if (jump) {
     const t = (now - jump.start) / 110;
-    if (t >= 1 && !jump.moved) { place(jump.spot); seat = jump.chair; seatCharacter(); jump.moved = true; }
+    if (t >= 1 && !jump.moved) { place(jump.spot); seat = jump.chair; seatPeople(); jump.moved = true; }
     blink.material.opacity = clamp(t < 1 ? t : 2.2 - t, 0, 1);
     if (t > 2.2) jump = null;
   }
@@ -642,7 +652,7 @@ function vrFrame(now, dt, frame) {
     }
   }
   tv.update(now / 1000);
-  character?.update(now / 1000, at, calm.matches);
+  updatePeople(now / 1000, at);
   tv.speaker.listen(at, quat.multiplyQuaternions(rig.quaternion, headTurn));
   renderer.render(scene, camera);
 }
