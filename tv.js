@@ -94,7 +94,7 @@ export function buildTelevision() {
 }
 
 // Four keys, front to back: mute, louder, quieter, change the chairs.
-const KEY_Z = [-0.012, 0.006, 0.024, 0.042], KEY_TOP = 0.0195;
+const KEY_Z = [-0.034, -0.016, 0.002, 0.020], KEY_TOP = 0.0195;
 export const KEYS = { mute: 0, louder: 1, quieter: 2, chairs: 3 };
 function buildRemote() {
   const make = (parts) => { // several boxes, each with its own colour, as one shape
