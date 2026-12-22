@@ -94,7 +94,7 @@ export function buildTelevision() {
 }
 
 // Four keys, front to back: mute, louder, quieter, change the chairs.
-const KEY_Z = [-0.033, -0.014, 0.004, 0.022], KEY_TOP = 0.0195;
+const KEY_Z = [-0.012, 0.006, 0.024, 0.042], KEY_TOP = 0.0195;
 export const KEYS = { mute: 0, louder: 1, quieter: 2, chairs: 3 };
 function buildRemote() {
   const make = (parts) => { // several boxes, each with its own colour, as one shape
@@ -187,8 +187,8 @@ function paintBroadcast() {
   g.fillStyle = '#000'; g.fillRect(0, 0, c.width, PAGE);
   g.fillStyle = g.strokeStyle = '#fff'; g.textBaseline = 'middle';
   g.lineWidth = 4; g.strokeRect(46, 26, 932, 108);                       // title box
-  g.font = `500 50px ${FONT}`; g.fillText('./manifesto', 78, 82); g.fillRect(78 + g.measureText('./manifesto').width + 8, 54, 28, 52);
-  g.font = `500 32px ${FONT}`; g.textAlign = 'right'; g.fillText('AFTER E. HUGHES, 1993', 950, 82);
+  g.font = `500 50px ${FONT}`; g.fillText('./privacy', 78, 82); g.fillRect(78 + g.measureText('./privacy').width + 8, 54, 28, 52);
+  g.font = `500 32px ${FONT}`; g.textAlign = 'right'; g.fillText('PUBLIC SERVICE No. 1', 950, 82);
   g.textAlign = 'left'; g.font = `600 38px ${FONT}`;
   g.fillText('[ SOUND OFF ]', 60, 192); g.fillText('[ SOUND ON ]', 60, 256);
   g.font = `500 52px ${FONT}`; g.textAlign = 'center';
