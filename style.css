@@ -17,8 +17,8 @@ button:focus-visible { outline: 3px solid #5c1216; outline-offset: 3px; }
 #version { position: fixed; right: max(12px, env(safe-area-inset-right)); top: max(8px, env(safe-area-inset-top)); margin: 0; font-size: 13px; color: #6b6361; pointer-events: none; }
 body.dark #version { color: #cfc6c2; }
 #panel p:last-child { margin: 8px 0 0; }
-#read { pointer-events: auto; color: #5c1216; padding: 6px 8px; display: inline-block; border-radius: 6px; background: rgb(250 249 248 / .88); }
-#read:focus-visible { outline: 3px solid #5c1216; outline-offset: 2px; border-radius: 4px; }
+#read, #credits { pointer-events: auto; color: #5c1216; padding: 6px 8px; display: inline-block; border-radius: 6px; background: rgb(250 249 248 / .88); }
+#read:focus-visible, #credits:focus-visible { outline: 3px solid #5c1216; outline-offset: 2px; border-radius: 4px; }
 #toolkit { position: fixed; right: max(16px, env(safe-area-inset-right)); top: 44px; bottom: 20px; width: 21rem; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px; padding: 16px; background: rgb(250 248 245 / .96); border: 1px solid #cdb68c; border-radius: 10px; }
 #toolkit p { margin: 0; }
 #toolkit .title, #toolkit input { font: 600 20px/1.3 Georgia, serif; color: #4e0d0f; }
@@ -30,11 +30,11 @@ body.dark #version { color: #cfc6c2; }
 #toolkit .tabs button { flex: 1 1 auto; }
 #toolkit .tools button { flex: 1 1 28%; }
 #toolkit button[aria-pressed="true"].tab, #toolkit .main { background: #5c1216; color: #fff; }
-#toolkit .tiles { flex: 1 1 0; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; align-content: start; }
+#toolkit .tiles { flex: 1 1 0; min-height: 0; overflow-y: auto; display: grid; grid-auto-rows: max-content; grid-template-columns: repeat(3, 1fr); gap: 8px; align-content: start; }
 #toolkit .tiles.dots { grid-template-columns: repeat(4, 1fr); }
 #toolkit .tile { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 6px; font-weight: 500; font-size: 12.5px; line-height: 1.25; border-color: #d8c9bd; color: #4a4442; }
 #toolkit .tile[aria-pressed="true"] { outline: 3px solid #b3262e; outline-offset: -2px; }
-#toolkit .face { display: block; height: 58px; border-radius: 4px; overflow: hidden; }
+#toolkit .face { display: block; flex: none; height: 58px; border-radius: 4px; overflow: hidden; }
 #toolkit .face canvas { position: static; width: 100%; height: 100%; object-fit: contain; cursor: inherit; }
 body.building #panel { display: none; }
 @media (max-width: 700px) {
@@ -43,6 +43,7 @@ body.building #panel { display: none; }
   #toolkit .face { height: 44px; } #toolkit .tools button { flex: 1 1 21%; min-height: 38px; } #toolkit .tabs { gap: 4px; } #toolkit .tabs button { padding: 0 7px; font-size: 13px; }
 }
 #toolkit h3 { grid-column: 1 / -1; margin: 4px 0 0; font: 600 14px/1.2 Georgia, serif; color: #4e0d0f; }
+@media (max-height: 640px) { #toolkit { overflow-y: auto; } #toolkit .tiles { flex: none; min-height: 190px; max-height: 300px; } }
 #toolkit { cursor: grab; touch-action: manipulation; }
 #toolkit.held { cursor: grabbing; user-select: none; }
 #toolkit .tabs button { flex: 1 1 28%; }

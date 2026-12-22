@@ -4,6 +4,7 @@ import * as THREE from './lib/three.module.js';
 import { Builder, bakeAmbient, bakeLamp } from './chair.js';
 import { withShading, walnutGrain } from './tv.js';
 import { ROOMS } from './rooms.js';
+import { buildGramophone, makeRecord, BLOCKS as MUSIC_BLOCKS, FACE } from './gramophone.js';
 
 // In real metres. The wardrobes stand along the back; a wing leans forward at each end.
 const DARK = 0, PANEL = 1, BRASS = 2, LEATHER = 3;
@@ -13,6 +14,7 @@ const WING = { x: 2.63, z: -1.07, turn: 0.7, w: 1.06 }, DOOR = { w: 0.832, h: 2.
 const OUTER = { turn: 1.2 }; OUTER.x = WING.x + WING.w / 2 * (Math.cos(WING.turn) + Math.cos(OUTER.turn)); OUTER.z = WING.z + WING.w / 2 * (Math.sin(WING.turn) + Math.sin(OUTER.turn));
 const MOTTO = { y: 2.45, z: -1.27 };
 const STOOL = { x: -1.12, z: -0.1 };
+export const MUSIC = { x: 1.86, z: 1.0, turn: -1.0 }; // the gramophone, to the right of where you arrive
 const RUN = [
   ...[-2.2, -0.65, 0.65, 2.2].map((x) => ({ c: [x, 1.1, MID], h: [0.02, 1.0, 0.27], tilt: 0 })),
   { c: [0, 1.1, BACK + 0.01], h: [2.2, 1.0, 0.01], tilt: 0 }, { c: [0, BASE, MID], h: [2.2, 0.012, 0.27], tilt: 0 }, { c: [0, 2.16, MID], h: [2.2, 0.05, 0.27], tilt: 0 },
@@ -113,7 +115,7 @@ const words = (w, h) => {
   return { g: c.getContext('2d'), t, w, h };
 };
 
-export function makeDressingRoom(shaded, leather, lampDirs, characters, version, still) {
+export function makeDressingRoom(shaded, leather, lampDirs, characters, version, still, buttons) {
   const group = new THREE.Group(), UP = new THREE.Vector3(0, 1, 0), solid = [], wood = walnutGrain();
   const paints = [shaded({ map: wood, color: 0x7a3219, roughness: 0.34 }), shaded({ map: wood, color: 0x93401f, roughness: 0.32 }), shaded({ color: 0xb08d55, roughness: 0.32, metalness: 1 }), leather];
   const build = (shapes, home, blocks) => {
@@ -131,7 +133,9 @@ export function makeDressingRoom(shaded, leather, lampDirs, characters, version,
   }
   const shown = () => doors.filter((d) => d.wing.visible);
   const stool = new THREE.Group(); stool.position.set(STOOL.x, 0, STOOL.z); stool.rotation.y = 0.5; group.add(stool); build(buildStool(), stool, STOOL_BLOCKS);
-  group.updateMatrixWorld(true);
+  const music = new THREE.Group(); music.position.set(MUSIC.x, 0, MUSIC.z); music.rotation.y = MUSIC.turn; group.add(music); build(buildGramophone(boxes), music, MUSIC_BLOCKS);
+  const record = makeRecord(), panel = new THREE.Mesh(new THREE.PlaneGeometry(FACE.w, FACE.h), buttons); panel.position.set(0, FACE.y + 0.004, FACE.z + 0.004); panel.rotation.x = FACE.tilt; music.add(record, panel);
+  group.updateMatrixWorld(true); const musicIn = music.matrixWorld.clone().invert(), panelIn = panel.matrixWorld.clone().invert(), musicBox = new THREE.Box3(new THREE.Vector3(-0.31, 0, -0.33), new THREE.Vector3(0.31, 1.72, 0.33));
   for (const d of doors) d.within = d.wing.matrixWorld.clone().invert();
 
   // The mirror glass reflects the endless white room; the person is drawn over it separately.
@@ -189,8 +193,12 @@ export function makeDressingRoom(shaded, leather, lampDirs, characters, version,
   describe();
   const hitAt = new THREE.Vector3(), inner = new THREE.Ray(), front = new THREE.Plane(new THREE.Vector3(0, 0, 1), -FRONT), door = new THREE.Box3(new THREE.Vector3(-DOOR.w / 2 - 0.1, 0, -0.1), new THREE.Vector3(DOOR.w / 2 + 0.1, 2.28, 0.15)), away = new THREE.Vector3();
   const slot = (p) => { if (p.y < 0.28 || p.y > 2.11) return -1; const i = characters.findIndex((c, j) => Math.abs(p.x - slotX(j)) <= PITCH / 2); return i; };
+  const musicAt = (ray) => { // the gramophone, and which spot on its panel a line of sight meets
+    if (!inner.copy(ray).applyMatrix4(musicIn).intersectBox(musicBox, hitAt)) return null; const at = hitAt.applyMatrix4(music.matrixWorld).clone(), r = inner.copy(ray).applyMatrix4(panelIn), t = -r.origin.z / r.direction.z, x = r.origin.x + r.direction.x * t, y = r.origin.y + r.direction.y * t, on = r.origin.z > 0 && t > 0 && Math.abs(x) < FACE.w / 2 && Math.abs(y) < FACE.h / 2;
+    return { music: true, uv: on ? { x: x / FACE.w + 0.5, y: y / FACE.h + 0.5 } : null, at: on ? new THREE.Vector3(x, y, 0).applyMatrix4(panel.matrixWorld) : at, far: at.distanceTo(ray.origin) };
+  };
   return {
-    group, mirror, get solid() { return solid.filter((m) => { for (let p = m; p; p = p.parent) if (p !== group && !p.visible) return false; return true; }); },
+    group, mirror, musicAt, spin(by) { record.rotation.y -= by; }, get solid() { return solid.filter((m) => { for (let p = m; p; p = p.parent) if (p !== group && !p.visible) return false; return true; }); },
     setRooms(list) { doors.filter((d) => d.own).forEach((d, i) => { const r = list[i]; d.id = r?.id ?? ''; d.name = r?.name ?? ''; d.wing.visible = !!r; }); describe(); }, // your own rooms
     get chosen() { return chosen; },
     load() { return loading ??= Promise.all([['outfits', cloth], ['portraits', faces]].map(([n, m]) => new THREE.TextureLoader().loadAsync(`people/${n}.webp?v=${version}`).then((t) => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; m.map = t; m.needsUpdate = true; }))).then(() => { inside.visible = true; }).catch((e) => { loading = null; throw e; }); },
@@ -198,6 +206,7 @@ export function makeDressingRoom(shaded, leather, lampDirs, characters, version,
     choose(i) { chosen = i; describe(); },
     leave(id) { leaving = id; if (!id) for (const d of doors) d.ajar = 0; }, // which door is being used
     look(ray) { // what a line of sight meets
+      const m = musicAt(ray); if (m) return m;
       for (const d of shown()) if (inner.copy(ray).applyMatrix4(d.within).intersectBox(door, hitAt)) return { door: d.id };
       if (ray.intersectPlane(front, hitAt)) { const s = slot(hitAt); if (s >= 0) return { slot: s }; if (Math.abs(hitAt.x) < 0.5 && hitAt.y > 0.15 && hitAt.y < 2.1) return { mirror: true }; if (Math.abs(hitAt.x) < 2.3 && hitAt.y > 0 && hitAt.y < 2.3) return { wall: true }; }
       return null;
@@ -209,6 +218,7 @@ export function makeDressingRoom(shaded, leather, lampDirs, characters, version,
     },
     pushOut(p) { // keep visitors in front of the furniture
       const s = Math.hypot(p.x - STOOL.x, p.z - STOOL.z); if (s < 0.68) { if (s < 1e-3) p.z += 0.68; else { p.x += (p.x - STOOL.x) / s * (0.68 - s); p.z += (p.z - STOOL.z) / s * (0.68 - s); } }
+      const m = Math.hypot(p.x - MUSIC.x, p.z - MUSIC.z) || 1; if (m < 0.66) { p.x += (p.x - MUSIC.x) / m * (0.66 - m); p.z += (p.z - MUSIC.z) / m * (0.66 - m); }
       for (const side of [-1, 1]) { const nx = -side * Math.sin(WING.turn), nz = Math.cos(WING.turn), d = (p.x - side * WING.x) * nx + (p.z - WING.z) * nz; if (d < 0.45) { p.x += nx * (0.45 - d); p.z += nz * (0.45 - d); } }
       for (const d of doors) if (d.own && d.wing.visible) { const side = Math.sign(d.wing.position.x), nx = -side * Math.sin(OUTER.turn), nz = Math.cos(OUTER.turn), far = (p.x - d.wing.position.x) * nx + (p.z - d.wing.position.z) * nz; if (far < 0.45 && Math.abs((p.x - d.wing.position.x) * nz - (p.z - d.wing.position.z) * nx) < 0.75) { p.x += nx * (0.45 - far); p.z += nz * (0.45 - far); } }
       p.z = Math.max(p.z, -0.72); return p;

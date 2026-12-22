@@ -1,6 +1,8 @@
 // What hangs in the picture frames: three paintings of our own, or your photos.
 import * as THREE from './lib/three.module.js';
 import { files } from './files.js';
+import { PICTURES } from './stock.js';
+import { PICTURE_FOLDER } from './places.js';
 
 const EACH = 12; // seconds for each photo when a frame goes through them all
 const paint = (w, h, draw) => { const c = document.createElement('canvas'); c.width = w; c.height = h; let s = 7; draw(c.getContext('2d'), w, h, () => (s = (s * 16807) % 2147483647) / 2147483647); return c; };
@@ -13,13 +15,16 @@ const kept = new Map(); // pictures in use: key → { map, shape, ready }
 function get(key) {
   if (kept.has(key)) return kept.get(key); const e = { map: null, shape: 1, ready: false }; kept.set(key, e);
   const put = (c) => { if (kept.get(key) !== e) return; e.map = new THREE.CanvasTexture(c); e.map.colorSpace = THREE.SRGBColorSpace; e.map.anisotropy = 8; e.shape = c.width / c.height; e.ready = true; };
-  if (key.startsWith('art:')) put((ART[key.slice(4)] ?? ART.zebra).make());
+  const stock = key.startsWith('art:') && PICTURES[key.slice(4)] ? key.slice(4) : null;
+  if (stock) fetch(`${PICTURE_FOLDER}${stock}.jpg`).then((r) => { if (!r.ok) throw new Error(stock); return r.blob(); }).then((b) => createImageBitmap(b)).then((b) => { const c = document.createElement('canvas'); c.width = b.width; c.height = b.height; c.getContext('2d').drawImage(b, 0, 0); b.close(); put(c); }).catch(() => put(ART.hills.make())); // no connection
+  else if (key.startsWith('art:')) put((ART[key.slice(4)] ?? ART.zebra).make());
   else { const f = files.find(key.slice(6)); if (f) createImageBitmap(f.blob).then((b) => { const k = Math.min(1, 1280 / Math.max(b.width, b.height)), c = document.createElement('canvas'); c.width = Math.round(b.width * k); c.height = Math.round(b.height * k); c.getContext('2d').drawImage(b, 0, 0, c.width, c.height); b.close(); put(c); }, () => {}); }
   return e;
 }
 // Which picture a frame should show now. A photo that has been deleted gives way to a painting.
 function keyFor(look, now, turn) {
   if (look === 'all') { const l = files.list('photo'); return l.length ? `photo:${l[(Math.floor(now / EACH) + turn) % l.length].id}` : 'art:zebra'; }
+  if (look.startsWith('tour:')) { const l = Object.keys(PICTURES).filter((k) => PICTURES[k].shelf === look.slice(5)); return l.length ? `art:${l[(Math.floor(now / EACH) + turn * 5) % l.length]}` : 'art:zebra'; }
   if (look.startsWith('photo:')) return files.find(look.slice(6)) ? look : 'art:hills'; return look.startsWith('art:') ? look : 'art:zebra';
 }
 // frames: [{ look, mesh, size: [w, h] }]. Returns true if any of them changed.

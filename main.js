@@ -9,7 +9,8 @@ import { files, clock, ACCEPT } from './files.js';
 import { makeJukebox } from './jukebox.js';
 import { makeHands } from './hands.js';
 import { CHARACTERS, makePerson, reflected } from './people.js';
-import { makeDressingRoom } from './dressing.js';
+import { makeDressingRoom, MUSIC } from './dressing.js';
+import { EVENING } from './stock.js';
 import { ROOMS } from './rooms.js';
 import { Cover, COVERS, fur } from './covers.js';
 import { makeSurroundings, HALF, LIGHTS } from './surroundings.js';
@@ -144,7 +145,7 @@ const remoteHome = new THREE.Vector3(1.05, 0.704, 0.392), remoteTurn = new THREE
 tv.remote.position.copy(remoteHome); tv.remote.quaternion.copy(remoteTurn);
 
 // ---------- The show ----------
-const cinema = makeCinema(tv.speaker, calm.matches), jukebox = makeJukebox(tv.speaker);
+const cinema = makeCinema(tv.speaker, calm.matches), jukebox = makeJukebox(tv.speaker), gramophone = makeJukebox(tv.speaker, EVENING);
 construct.add(cinema.mesh);
 // The chairs face each other, and turn towards the big screen for the show. amount: 0 to 1
 const remoteLocal = remoteHome.clone().applyMatrix4(chairs[1].inverse), remoteLocalTurn = chairs[1].group.quaternion.clone().invert().multiply(remoteTurn);
@@ -161,7 +162,7 @@ function turnChairs(amount) {
 }
 
 // ---------- Dressing room ----------
-const dressing = makeDressingRoom(shaded, shaded({ color: 0x4e0d0f, roughness: 0.42, normalMap: grain, normalScale: new THREE.Vector2(0.55, 0.55) }, true, dressingCover), lampDirections(24), CHARACTERS, document.documentElement.dataset.version, calm.matches);
+const dressing = makeDressingRoom(shaded, shaded({ color: 0x4e0d0f, roughness: 0.42, normalMap: grain, normalScale: new THREE.Vector2(0.55, 0.55) }, true, dressingCover), lampDirections(24), CHARACTERS, document.documentElement.dataset.version, calm.matches, gramophone.material);
 scene.add(dressing.group);
 const showDoors = () => { dressing.setRooms(memory.rooms); [0, 1].forEach((i) => { $('own' + i).textContent = 'Enter ' + (memory.rooms[i]?.name ?? ''); }); };
 showDoors();
@@ -230,8 +231,19 @@ async function switchTv() {
 $('sound').onclick = switchSound;
 document.addEventListener('visibilitychange', () => { // hush when the page is put away
   if (inVR()) return;
-  if (document.hidden) jukebox.pause(); if (cinema.active) cinema.away(document.hidden); else if (document.hidden && tv.playing) switchSound();
+  if (document.hidden) { jukebox.pause(); gramophone.pause(); } else startMusic(); if (cinema.active) cinema.away(document.hidden); else if (document.hidden && tv.playing) switchSound();
 });
+
+// ---------- Music in the dressing room ----------
+// It plays as you arrive. Browsers hold back all sound until you first click, tap or press a key, so it may wait for that.
+let musicOff = false; // you turned it off yourself
+function startMusic() { if (place !== 'dressing' || musicOff || passing || jump || gramophone.playing || document.hidden || tv.speaker.ctx?.state !== 'running') return; gramophone.play(gramophone.song); }
+function firstTouch() { tv.speaker.ready(); if (tv.speaker.ctx?.state === 'running') startMusic(); else tv.speaker.ctx?.addEventListener('statechange', startMusic, { once: true }); }
+for (const e of ['click', 'keydown']) addEventListener(e, () => { if (!gramophone.playing) firstTouch(); });
+function useMusic(uv) { gramophone.press(uv); musicOff = !gramophone.playing; showButtons(); wake(300); }
+gramophone.changed = () => { showButtons(); wake(300); };
+$('music').onclick = () => useMusic(null);
+function updateMusic(dt) { if (gramophone.playing) dressing.spin(dt * 8.2); if (gramophone.draw()) wake(60); }
 
 // ---------- Characters ----------
 // Each character has a favourite chair, and moves to the other one if you take it.
@@ -291,13 +303,13 @@ async function become(i) {
 let passing = null;
 function arrive(where) {
   if (cinema.active) { cinema.cut(); lightTheRoom(); showWasOn = false; }
-  jukebox.pause(); if (where === 'dressing') { builder.leave(); surroundings.set({}); showDoors(); }
+  jukebox.pause(); if (where !== 'dressing') gramophone.pause(); if (where === 'dressing') { builder.leave(); surroundings.set({}); showDoors(); }
   place = where; const there = where === 'construct'; if (there) furnish(nextRoom);
   construct.visible = there; dressing.group.visible = !there; dressing.leave(null); dressing.hover(null);
   if (me3d) me3d.group.visible = false;
   followVisitor.shadow(shadows[where]); seat = null; seatPeople(); highlight(null); marker.visible = false;
   if (!there && tv.playing) switchSound();
-  showButtons(); wake(800);
+  showButtons(); wake(800); if (!there) setTimeout(startMusic, 900);
 }
 const ownFilms = () => files.list('film').map((f) => ({ title: f.name, length: clock(f.secs), file: files.link(f.id), poster: f.picture }));
 function readyCinema() { // the Lounge has its own films; a room of yours shows the ones on this device
@@ -313,7 +325,7 @@ function furnish(id) { // puts in, or takes away, what belongs to one room only
 function goTo(where, which = 'construct') {
   if (passing || jump || where === place) return;
   if (where === 'construct' && dressing.chosen < 0 && !canSkip) { $('hint').textContent = 'Choose an outfit first. That is who you will be inside.'; dressing.hover({ door: which }); wake(600); return; }
-  if (where === 'construct') { nextRoom = which; dressing.leave(which); } else if (seat) seat = null;
+  if (where === 'construct') { nextRoom = which; dressing.leave(which); gramophone.hush(); } else if (seat) seat = null;
   if (inVR()) jumpTo(VR_START[where], null, where);
   else { passing = { to: where, start: performance.now() }; glide = null; wake(1600); }
 }
@@ -321,7 +333,7 @@ const mirrorAt = dressing.mirror.placeIn.value.elements;
 // eyes: where the visitor's head is. yaw, pitch: where it looks.
 function updateDressing(now, dt, eyes, yaw, pitch, tracked) {
   if (place !== 'dressing') return;
-  if (dressing.update(dt)) wake(120);
+  if (dressing.update(dt)) wake(120); updateMusic(dt);
   if (!me3d) return;
   const show = eyes.z - mirrorAt[14] > 0.1;
   me3d.group.visible = show; dressing.mirror.person.value.set(show ? eyes.x : 0, 0, show ? eyes.z : 99);
@@ -342,7 +354,9 @@ function trackedHands() { // where the controllers are, for the arms in the mirr
   return out;
 }
 // p: what was pointed at in the dressing room
-function useDressing(p) { if (p.slot >= 0) become(p.slot); else if (p.door) goTo('construct', p.door);
+function useDressing(p) { if (p.music) { // from across the room, step up to it first
+    if (p.far < (inVR() ? 2.4 : 1.7)) useMusic(p.uv); else { const x = MUSIC.x + Math.sin(MUSIC.turn) * 1.08, z = MUSIC.z + Math.cos(MUSIC.turn) * 1.08; if (inVR()) jumpTo({ x, z, yaw: MUSIC.turn }, null); else glideTo({ x, z, yaw: MUSIC.turn, pitch: -0.74 }); }
+  } else if (p.slot >= 0) become(p.slot); else if (p.door) goTo('construct', p.door);
   else if (p.mirror) { if (inVR()) jumpTo({ x: 0, z: 0.1, yaw: 0 }, null); else glideTo({ x: 0, z: 0.55, yaw: 0, pitch: -0.12 }); } // a closer look
 }
 $('enter').onclick = () => goTo('construct');
@@ -511,7 +525,7 @@ function standUp() { if (seat) walkTo(inFrontOf(seat)); }
 function showButtons() {
   $('stand').hidden = !seat;
   const here = place === 'dressing';
-  $('enter').hidden = !here; $('lounge').hidden = !here || ROOMS.lounge.settings.see !== 'everyone'; for (const b of ['back', 'leather', 'character', 'sound', 'show']) $(b).hidden = here || (cinema.showing && (b === 'leather' || b === 'character'));
+  $('enter').hidden = !here; $('music').hidden = !here; $('music').textContent = gramophone.playing ? 'Music off' : 'Music on'; $('lounge').hidden = !here || ROOMS.lounge.settings.see !== 'everyone'; for (const b of ['back', 'leather', 'character', 'sound', 'show']) $(b).hidden = here || (cinema.showing && (b === 'leather' || b === 'character'));
   if (!hasCinema()) $('show').hidden = true; $('build').hidden = !canOpen();
   for (const i of [0, 1]) $('own' + i).hidden = !here || !memory.rooms[i];
   $('next').hidden = here || !cinema.showing || cinema.film < 0;
@@ -558,10 +572,10 @@ function pick(e) {
 }
 function hover(e) {
   const p = pick(e);
-  highlight(p?.chair ?? null); cinema.point(p?.film && p.uv); jukebox.point(p?.juke && p.uv);
+  highlight(p?.chair ?? null); cinema.point(p?.film && p.uv); jukebox.point(p?.juke && p.uv); gramophone.point(p?.music && p.uv);
   dressing.hover(p);
   tv.pointAt(p?.tv && !p.remote); tv.glow(p?.remote ? 0.5 : 0);
-  canvas.classList.toggle('over-chair', !!(p?.chair || p?.tv || p?.read || p?.show || p?.film || p?.juke || p?.slot >= 0 || p?.door || p?.mirror));
+  canvas.classList.toggle('over-chair', !!(p?.chair || p?.tv || p?.read || p?.show || p?.film || p?.juke || p?.music || p?.slot >= 0 || p?.door || p?.mirror));
   marker.visible = !!p?.floor;
   if (p?.floor) marker.position.copy(pushOut(p.floor)).setY(0.004);
   wake();
@@ -645,6 +659,7 @@ addEventListener('keydown', (e) => {
     if (e.code === 'KeyN' && !e.repeat && cinema.active) { cinema.next(); wake(); }
     if (e.code === 'Space' && cinema.active && e.target === document.body) { cinema.pause(); wake(); e.preventDefault(); }
   }
+  else if (e.code === 'KeyM' && !e.repeat) useMusic(null);
   if (e.code === 'Escape') standUp();
 });
 addEventListener('keyup', (e) => held.delete(e.code));
@@ -815,7 +830,7 @@ function moveHands(dt) {
 
 // A short written welcome, shown until the first jump.
 const GREETING = {
-  dressing: ['Welcome. First, choose who you are.', 'Hold the trigger, point at an outfit and let go.', 'Point at the floor to move, and see yourself in the mirror.', 'Then point at a door: the construct is on the right,', 'and the Zebra Lounge is on the left.'],
+  dressing: ['Welcome. First, choose who you are.', 'Hold the trigger, point at an outfit and let go.', 'Point at the floor to move, and see yourself in the mirror.', 'Then point at a door: the construct is on the right,', 'and the Zebra Lounge is on the left.', 'The gramophone on your right plays the music.'],
   construct: ['Hold the trigger and point at the floor or a chair.', 'Let go to move there, or to sit down.', 'Push a thumbstick sideways to turn. Press it in for the toolkit.', 'Press A or X to switch the chairs.', 'Squeeze the grip to hold the TV remote.', 'Trigger for sound, thumbstick for volume.', 'In the toolkit, hold the trigger to drag or flick things.', 'Hold B or Y to go back to the dressing room.'],
   lounge: ['Hold the trigger and point at the floor or a chair.', 'Let go to move there, or to sit down.', 'Push a thumbstick left or right to turn.', 'Press A or X to switch the chairs.', 'Squeeze the grip to pick up the TV remote. With it:', 'trigger for sound, thumbstick for volume, A or X for the cinema.', 'Hold B or Y to go back to the dressing room.'],
 };
@@ -883,6 +898,7 @@ function aimArc(h) {
   if (place === 'construct' && !builder.open && !cinema.active) { // so is a jukebox, whose buttons are small
     const found = builder.look(straight(h), 5); if (found?.thing.does === 'jukebox') { target = { juke: true, uv: builder.faceAt(found.thing, farRay) }; path.push(from.x, from.y, from.z, found.at.x, found.at.y, found.at.z); }
   }
+  if (place === 'dressing') { const m = dressing.musicAt(straight(h)); if (m && m.far < 5) { target = { dressing: true, ...m }; path.push(from.x, from.y, from.z, m.at.x, m.at.y, m.at.z); } }
   // The big screen is further away than the curved beam can reach, so there the beam runs straight.
   if (place === 'construct' && cinema.wide > 0.9) {
     farRay.origin.copy(from); farRay.direction.copy(dir).normalize();
@@ -908,7 +924,7 @@ function aimArc(h) {
     if (!target && at.y <= 0) target = { floor: pushOut(at.clone().setY(0)) };
   }
   dots();
-  tv.pointAt(!!target?.tv); cinema.point(target?.film && target.uv); jukebox.point(target?.juke && target.uv); board.point(target?.spot);
+  tv.pointAt(!!target?.tv); cinema.point(target?.film && target.uv); jukebox.point(target?.juke && target.uv); gramophone.point(target?.music && target.uv); board.point(target?.spot);
   dressing.hover(target?.dressing ? target : null);
   highlight(target?.chair ?? null);
   marker.visible = !!target?.floor;
@@ -990,7 +1006,7 @@ function vrFrame(now, dt, frame) {
   if (busy) { // a beam from the hand to what it is holding
     straight(busy); path.length = 0; const o = builder.chosen; if (o) { o.space.getCenter(at); path.push(...farRay.origin.toArray(), ...at.toArray()); dots(); } marker.visible = false; board.point(null);
   } else if (aiming && !jump) aimArc(aiming);
-  else { board.point(null); cinema.point(null); jukebox.point(null); arc.visible = marker.visible = false; target = null; highlight(null); tv.pointAt(false); dressing.hover(null); }
+  else { board.point(null); cinema.point(null); jukebox.point(null); gramophone.point(null); arc.visible = marker.visible = false; target = null; highlight(null); tv.pointAt(false); dressing.hover(null); }
   for (const h of hands) h.ray.visible = !!h.source && h !== aiming && !h.remote;
   flyHome(now);
   moveHands(dt);
@@ -1027,7 +1043,7 @@ function vrFrame(now, dt, frame) {
 const vr = $('vr');
 let session = null, busy = false;
 async function enterVR() {
-  cinema.prepare(); jukebox.prepare(); // this click is our chance to unlock sound
+  cinema.prepare(); jukebox.prepare(); gramophone.prepare(); // this click is our chance to unlock sound
   if (busy) return;
   if (session) { session.end(); return; }
   if (!window.isSecureContext) { $('hint').textContent = 'VR only works when the page address starts with https://'; return; }
@@ -1047,7 +1063,7 @@ async function enterVR() {
     resetSpace = renderer.xr.getReferenceSpace();
     resetSpace?.addEventListener?.('reset', () => { if (seat) pending = seatSpot(seat); });
     if (s.supportedFrameRates && [...s.supportedFrameRates].includes(72)) s.updateTargetFrameRate(72).catch(() => {});
-    vr.textContent = 'Leave VR';
+    vr.textContent = 'Leave VR'; startMusic();
   } catch (e) {
     console.warn(e);
     if (session) session.end().catch(() => {});
@@ -1078,6 +1094,7 @@ function showPictures(now) {
 }
 
 // ---------- Go ----------
+gramophone.at(MUSIC); gramophone.prepare(); gramophone.at(MUSIC); firstTouch(); // some browsers let it play at once
 for (const h of hands) h.ray.visible = false;
 resize();
 showButtons();

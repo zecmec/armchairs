@@ -4,6 +4,8 @@ import { COVERS, Cover } from './covers.js';
 import { files } from './files.js';
 import { ART, hang, plate } from './pictures.js';
 import { disc } from './jukebox.js';
+import { SONGS, PICTURES, SONG_SHELVES, PICTURE_SHELVES, stockSong } from './stock.js';
+import { PICTURE_FOLDER } from './places.js';
 import { WALLS, FLOORS, LIGHTS, HALF, HEIGHT } from './surroundings.js';
 import { cleanSettings, change, choices, summary, NOT_YET } from './settings.js';
 import { checkItem, itemShapes, loadCatalogue, turnOf, MOST_PARTS } from './items.js';
@@ -89,7 +91,7 @@ export function makeBuilder({ parent, shaded, grain, woodMap, wingback, jukebox,
     const recipe = find(id); if (!recipe || !own()) return;
     if (full(shapesOf(recipe).reduce((s, g) => s + (g ? g.index.count / 3 : 0), 0))) return;
     remember(); const v = api.viewpoint(), seat = recipe.kind === 'seat';
-    const o = add({ item: id, x: 0, y: 0, z: 0, turn: seat ? Math.round(v.facing / (Math.PI / 12)) * Math.PI / 12 : 0, size: 1, look: seat ? room.cover : recipe.does === 'picture' ? 'art:zebra' : recipe.kind === 'made' || recipe.does ? '' : lastColour });
+    const o = add({ item: id, x: 0, y: 0, z: 0, turn: seat ? Math.round(v.facing / (Math.PI / 12)) * Math.PI / 12 : 0, size: 1, look: seat ? room.cover : recipe.does === 'picture' ? 'art:starry-night' : recipe.kind === 'made' || recipe.does ? '' : lastColour });
     if (o.hung) { hangNew(o, v); note = ''; chosen = o; mark(); return done(); } if (recipe.does) o.data.turn = Math.round(v.facing / (Math.PI / 12)) * Math.PI / 12;
     const s = freeSpot(v, o); o.data.x = snap(s.x); o.data.z = snap(s.z); settle(o); note = ''; chosen = o; mark(); done();
   }
@@ -167,13 +169,13 @@ export function makeBuilder({ parent, shaded, grain, woodMap, wingback, jukebox,
     sure = false; if (f.kind === 'song') jukebox.gone(f.id); await files.remove(f.id); if (chosen?.data.look === `photo:${f.id}`) { chosen.data.look = 'art:zebra'; done('note'); } api.filesChanged(f.kind); note = 'Deleted.'; changed('note');
   }
   async function addFiles(kind, list) {
-    if (!list.length || adding) return; adding = true; const into = chosen; let r;
+    if (!list.length || adding) return; adding = true; if (kind !== 'film') shelf[kind === 'song' ? 'song' : 'picture'] = 'mine'; const into = chosen; let r;
     try { r = await files.add(kind, list, (n, of) => { note = `Adding ${n} of ${of}…`; changed('note'); }); } finally { adding = false; }
     note = r.note || (r.added.length === 1 ? `Added “${r.added[0].name}”.` : `Added ${r.added.length} ${kind}s.`); const f = r.added[0];
     if (f && kind === 'photo' && into?.does === 'picture' && things.includes(into)) { remember(); into.data.look = `photo:${f.id}`; done('note'); } if (f && kind === 'film') film = f.id;
     api.filesChanged(kind); changed('note');
   }
-  function choose(o) { chosen = o; page = 0; mark(); }
+  function choose(o) { if (o !== chosen) shelf.picture = shelf.song = null; chosen = o; page = 0; mark(); }
 
   // ---------- Moving things about ----------
   const hit = new THREE.Vector3(), best = new THREE.Vector3(), plane = new THREE.Plane(), UP = new THREE.Vector3(0, 1, 0), near = new THREE.Ray();
@@ -226,15 +228,22 @@ export function makeBuilder({ parent, shaded, grain, woodMap, wingback, jukebox,
   // The same list of buttons is drawn on the page and on the board in VR.
   const TABS = [['seat', 'Seats'], ['block', 'Blocks'], ['media', 'Art & media'], ['made', 'My items'], ['cover', 'Leather'], ['here', 'What’s here'], ['room', 'Room'], ['privacy', 'Privacy']];
   const swatches = (kind, from, on) => Object.entries(from).map(([k, v]) => ({ id: `${kind}:${k}`, group: { walls: 'Walls', floor: 'Floor', light: 'Light' }[kind], label: v.name, show: v.show, on: k === on }));
+  // The library: what comes with the page, on shelves beside your own.
+  const shelf = { picture: null, song: null };
+  const picShelf = () => shelf.picture ?? (() => { const l = chosen.data.look; return l.startsWith('tour:') ? l.slice(5) : l === 'all' || l.startsWith('photo:') ? 'mine' : PICTURES[l.slice(4)]?.shelf ?? 'painting'; })();
+  const songShelf = () => shelf.song ?? stockSong(jukebox.song)?.shelf ?? (files.list('song').length ? 'mine' : 'classical');
+  const onShelf = (s) => Object.entries(PICTURES).filter(([, p]) => p.shelf === s).map(([k]) => k);
+  const several = (s) => sketch('several' + s, (g) => { onShelf(s).slice(0, 4).forEach((k, i) => { const p = new Image(); p.onload = () => { g.drawImage(p, 0, 0, p.width, p.height * 0.75, (i % 2) * 81, (i >> 1) * 61, 79, 59); clearTimeout(soon); soon = setTimeout(() => { if (open) changed('note'); }, 120); }; p.src = `${PICTURE_FOLDER}small/${k}.jpg`; }); });
+  const about = (o) => { const p = PICTURES[o.data.look.slice(4)]; return o.data.look.startsWith('art:') && p ? `${p.name}, by ${p.by}.` : ''; };
   function menu() {
     const r = room ?? api.plain(); let tiles, tools = [{ id: 'undo', label: 'Undo', off: !past.length }];
     const own = (kind, on, id = 'use') => files.list(kind).map((f) => ({ id: `${id}:${f.id}`, label: f.name.length > 26 ? f.name.slice(0, 25) + '…' : f.name, name: f.name, picture: kind === 'song' ? disc(f) : f.picture, on: on === f.id }));
     const forgetTool = (word) => (current() ? [['forget', sure === current().id ? "Yes, delete" : `Delete this ${word}`]] : []), plainTools = (l) => l.map(([id, label]) => ({ id, label, off: id === 'undo' && !past.length }));
     if (chosen?.does === 'picture') {
-      const look = chosen.data.look; tiles = [...(files.list('photo').length > 1 ? [{ id: 'use:all', label: 'Change through all', picture: many(), on: look === 'all' }] : []), ...own('photo', shownPhoto()), ...Object.entries(ART).map(([k, a]) => ({ id: `use:art:${k}`, label: a.name, picture: small(k), on: look === `art:${k}` }))];
+      const look = chosen.data.look, s = picShelf(); tiles = s !== 'mine' ? [{ id: `use:tour:${s}`, label: 'Change through these', picture: several(s), on: look === `tour:${s}` }, ...onShelf(s).map((k) => ({ id: `use:art:${k}`, label: PICTURES[k].name, picture: small(k), on: look === `art:${k}` }))] : [...(files.list('photo').length > 1 ? [{ id: 'use:all', label: 'Change through all', picture: many(), on: look === 'all' }] : []), ...own('photo', shownPhoto()), ...Object.entries(ART).map(([k, a]) => ({ id: `use:art:${k}`, label: a.name, picture: small(k), on: look === `art:${k}` }))];
       tools = plainTools([['files-photo', 'Add photos'], ['remove', 'Remove this'], ['bigger', 'Bigger'], ['smaller', 'Smaller'], ...(walled() ? [] : [['nearer', 'Nearer'], ['farther', 'Farther'], ['left', 'Turn left'], ['right', 'Turn right']]), ['higher', 'Higher'], ['lower', 'Lower'], ['copy', 'Copy'], ...forgetTool('photo'), ['undo', 'Undo'], ['back', 'All items']]);
     } else if (isJuke(chosen)) {
-      tiles = own('song', jukebox.song);
+      const s = songShelf(); tiles = s === 'mine' ? own('song', jukebox.song) : SONGS.filter((f) => f.shelf === s).map((f) => ({ id: `use:${f.id}`, label: f.name, name: f.name, picture: disc(f), on: jukebox.song === f.id }));
       tools = plainTools([['files-song', 'Add songs'], ['remove', 'Remove jukebox'], ['left', 'Turn left'], ['right', 'Turn right'], ['bigger', 'Bigger'], ['smaller', 'Smaller'], ...forgetTool('song'), ['undo', 'Undo'], ['back', 'All items']]);
     } else if (tab === 'cinema' && !chosen) {
       tiles = own('film', film); tools = plainTools([['files-film', 'Add films'], ...(room?.cinema ? [['watch', 'Open the cinema'], ['no-cinema', 'Remove cinema']] : []), ...forgetTool('film'), ['undo', 'Undo'], ['back', 'All items']]);
@@ -249,11 +258,12 @@ export function makeBuilder({ parent, shaded, grain, woodMap, wingback, jukebox,
     else tiles = all().filter((i) => i.kind === tab).map((i) => ({ id: `add:${i.id}`, label: i.name, picture: pictures.get(i.id) }));
     if (!chosen && room && tab === 'room') tools.push({ id: 'delete', label: sure ? 'Yes, delete it all' : 'Delete whole room' });
     tools.push({ id: 'close', label: 'Done' });
-    const help = note || (chosen?.does === 'picture' ? 'Choose what to hang. Photos stay in this browser, on this device.' : isJuke(chosen) ? (files.list('song').length ? 'Choose a song to play it. Songs stay in this browser, on this device.' : 'Add songs from this device. They stay in this browser and are never sent anywhere.') : tab === 'cinema' && !chosen ? (files.list('film').length ? 'The television opens into a cinema showing these films. They stay on this device.' : 'The television now opens into a cinema. Add films from this device: MP4 works best.') : chosen ? `${chosen.recipe.name}. Hold and drag to move it, or flick to throw it.` : tab === 'here' ? (things.length || r.cinema ? 'Choose something to change or remove it.' : 'Nothing has been added yet.') : tab === 'made' && !tiles.length ? 'Choose a block that touches others, then Join. Your new item will appear here.' : tab === 'cover' ? 'For the two armchairs. Choose any other seat to change its own.' : tab === 'room' ? '' : tab === 'privacy' ? summary(cleanSettings(r.settings)) : 'Choose something to add.');
-    return { title: room ? room.name : 'The construct', named: !!room, tabs: TABS.map(([id, label]) => ({ id: `tab:${id}`, label, on: !chosen && (tab === id || (id === 'media' && tab === 'cinema')) })), tiles, tools, help, warn: !chosen && tab === 'privacy' ? NOT_YET : '', count: things.length };
+    const help = note || (chosen?.does === 'picture' ? about(chosen) || (picShelf() === 'mine' ? 'Your own photos stay in this browser, on this device.' : 'Choose what to hang.') : isJuke(chosen) ? (songShelf() !== 'mine' ? 'Choose a song to play it. When it ends, the next one follows.' : files.list('song').length ? 'Choose a song to play it. Your songs stay in this browser, on this device.' : 'Add songs from this device. They stay in this browser and are never sent anywhere.') : tab === 'cinema' && !chosen ? (files.list('film').length ? 'The television opens into a cinema showing these films. They stay on this device.' : 'The television now opens into a cinema. Add films from this device: MP4 works best.') : chosen ? `${chosen.recipe.name}. Hold and drag to move it, or flick to throw it.` : tab === 'here' ? (things.length || r.cinema ? 'Choose something to change or remove it.' : 'Nothing has been added yet.') : tab === 'made' && !tiles.length ? 'Choose a block that touches others, then Join. Your new item will appear here.' : tab === 'cover' ? 'For the two armchairs. Choose any other seat to change its own.' : tab === 'room' ? '' : tab === 'privacy' ? summary(cleanSettings(r.settings)) : 'Choose something to add.');
+    return { title: room ? room.name : 'The construct', named: !!room, tabs: TABS.map(([id, label]) => ({ id: `tab:${id}`, label, on: !chosen && (tab === id || (id === 'media' && tab === 'cinema')) })), tiles, tools, help, warn: !chosen && tab === 'privacy' ? NOT_YET : '', count: things.length, ...(chosen?.does === 'picture' || isJuke(chosen) ? { tabs: (isJuke(chosen) ? SONG_SHELVES : PICTURE_SHELVES).map(([id, label]) => ({ id: `shelf:${id}`, label, on: (isJuke(chosen) ? songShelf() : picShelf()) === id })) } : {}) };
   }
   const little = new Map(), sketch = (key, draw) => { if (!little.has(key)) { const c = document.createElement('canvas'); c.width = 160; c.height = 120; draw(c.getContext('2d')); little.set(key, c); } return little.get(key); };
-  const small = (k) => sketch('art' + k, (g) => { const a = ART[k].make(), s = Math.min(160 / a.width, 120 / a.height); g.drawImage(a, 80 - a.width * s / 2, 60 - a.height * s / 2, a.width * s, a.height * s); });
+  let soon = 0; // small pictures arrive a few at a time; the toolkit is drawn again when they are here
+  const small = (k) => sketch('art' + k, (g) => { if (PICTURES[k]) { g.fillStyle = '#ece4da'; g.fillRect(0, 0, 160, 120); const i = new Image(); i.onload = () => { const s = Math.min(160 / i.width, 120 / i.height); g.clearRect(0, 0, 160, 120); g.drawImage(i, 80 - i.width * s / 2, 60 - i.height * s / 2, i.width * s, i.height * s); clearTimeout(soon); soon = setTimeout(() => { if (open) changed('note'); }, 120); }; i.onerror = () => little.delete('art' + k); i.src = `${PICTURE_FOLDER}small/${k}.jpg`; return; } const a = ART[k].make(), s = Math.min(160 / a.width, 120 / a.height); g.drawImage(a, 80 - a.width * s / 2, 60 - a.height * s / 2, a.width * s, a.height * s); });
   const many = () => { const l = files.list('photo').slice(0, 4); return sketch('many' + l.map((f) => f.id).join(), (g) => l.forEach((f, i) => { if (f.picture) g.drawImage(f.picture, (i % 2) * 81, (i >> 1) * 61, 79, 59); })); };
   const screenPicture = () => sketch('cinema', (g) => { g.fillStyle = '#2a0d0f'; g.fillRect(0, 0, 160, 120); g.fillStyle = '#7a1a1e'; for (let i = 0; i < 5; i++) { g.fillRect(i * 5, 0, 3, 120); g.fillRect(157 - i * 5, 0, 3, 120); } g.fillStyle = '#f3e6d0'; g.fillRect(32, 22, 96, 54); g.fillStyle = '#7a1a1e'; g.beginPath(); g.moveTo(70, 35); g.lineTo(94, 49); g.lineTo(70, 63); g.fill(); g.fillStyle = '#120506'; for (let i = 0; i < 6; i++) { g.beginPath(); g.arc(20 + i * 24, 112, 11, 0, 7); g.fill(); } });
   function press(id) {
@@ -263,10 +273,11 @@ export function makeBuilder({ parent, shaded, grain, woodMap, wingback, jukebox,
     else if (kind === 'add') place(what);
     else if (kind === 'cinema') { if (!(room ?? api.plain()).cinema) { if (!own()) return; remember(); room.cinema = true; choose(null); tab = 'cinema'; return done('look'); } choose(null); tab = 'cinema'; changed('note'); }
     else if (kind === 'use') {
-      if (chosen?.does === 'picture') { remember(); chosen.data.look = what === 'all' || what.startsWith('art:') ? what : `photo:${what}`; done('note'); }
+      if (chosen?.does === 'picture') { remember(); chosen.data.look = what === 'all' || /^(art|tour):/.test(what) ? what : `photo:${what}`; done('note'); }
       else if (isJuke(chosen)) { if (jukebox.song === what && jukebox.playing) jukebox.pause(); else jukebox.play(what); changed('note'); }
       else if (tab === 'cinema') { film = what; changed('note'); }
     }
+    else if (kind === 'shelf' && chosen) { shelf[isJuke(chosen) ? 'song' : 'picture'] = what; changed('note'); }
     else if (kind === 'pick' && things[+what]) { choose(things[+what]); changed('note'); }
     else if (kind === 'look' && chosen) { remember(); chosen.data.look = what; if (chosen.cover) chosen.cover.set(what); else if (chosen.paint) { chosen.paint.color.set(what); lastColour = what; } done('note'); }
     else if (kind === 'set') {
