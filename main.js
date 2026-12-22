@@ -7,6 +7,7 @@ import { makeCinema, SCREEN as BIG } from './cinema.js';
 import { makeHands } from './hands.js';
 import { CHARACTERS, makePerson, reflected } from './people.js';
 import { makeDressingRoom } from './dressing.js';
+import { ROOMS } from './rooms.js';
 import { LAMP, lampDirections, buildRoom, paintShadows, studioReflections } from './room.js';
 
 const STANDING_EYES = 1.62, SEATED_EYES = 1.17;
@@ -33,9 +34,11 @@ camera.rotation.order = 'YXZ';
 const rig = new THREE.Group();        // the visitor: moves the head and hands together
 rig.add(camera);
 scene.add(rig);
-// Two places share the endless white: the dressing room, where you begin, and the construct.
+// Two places share the endless white: the dressing room, where you begin, and the room beyond its doors.
+// `room` says which room that is. They share the chairs and the television; rooms.js says what else each one has.
 const construct = new THREE.Group(); construct.visible = false; scene.add(construct);
-let place = 'dressing';
+let place = 'dressing', room = 'construct', nextRoom = room;
+const hasCinema = () => ROOMS[room].cinema;
 
 // ---------- Chairs ----------
 const lamp = new THREE.DirectionalLight(0xfff6ea, 2.1);
@@ -273,17 +276,21 @@ async function become(i) {
 let passing = null;
 function arrive(where) {
   if (cinema.active) { cinema.cut(); lightTheRoom(); showWasOn = false; }
-  place = where; const there = where === 'construct';
-  construct.visible = there; dressing.group.visible = !there; dressing.leave(false); dressing.hover(null);
+  place = where; const there = where === 'construct'; if (there) furnish(nextRoom);
+  construct.visible = there; dressing.group.visible = !there; dressing.leave(null); dressing.hover(null);
   if (me3d) me3d.group.visible = false;
   followVisitor.shadow(shadows[where]); seat = null; seatPeople(); highlight(null); marker.visible = false;
   if (!there && tv.playing) switchSound();
   showButtons(); wake(800);
 }
-function goTo(where) {
+function furnish(id) { // puts in, or takes away, what belongs to one room only
+  room = id; const x = hasCinema() ? -0.17 : 0;
+  ticket.card.visible = hasCinema(); sign.move(x);
+}
+function goTo(where, which = 'construct') {
   if (passing || jump || where === place) return;
-  if (where === 'construct' && dressing.chosen < 0 && !canSkip) { $('hint').textContent = 'Choose an outfit first. That is who you will be inside.'; dressing.hover({ door: true }); wake(600); return; }
-  if (where === 'construct') dressing.leave(true); else if (seat) seat = null;
+  if (where === 'construct' && dressing.chosen < 0 && !canSkip) { $('hint').textContent = 'Choose an outfit first. That is who you will be inside.'; dressing.hover({ door: which }); wake(600); return; }
+  if (where === 'construct') { nextRoom = which; dressing.leave(which); } else if (seat) seat = null;
   if (inVR()) jumpTo(VR_START[where], null, where);
   else { passing = { to: where, start: performance.now() }; glide = null; wake(1600); }
 }
@@ -312,10 +319,11 @@ function trackedHands() { // where the controllers are, for the arms in the mirr
   return out;
 }
 // p: what was pointed at in the dressing room
-function useDressing(p) { if (p.slot >= 0) become(p.slot); else if (p.door) goTo('construct');
+function useDressing(p) { if (p.slot >= 0) become(p.slot); else if (p.door) goTo('construct', p.door);
   else if (p.mirror) { if (inVR()) jumpTo({ x: 0, z: 0.1, yaw: 0 }, null); else glideTo({ x: 0, z: 0.55, yaw: 0, pitch: -0.12 }); } // a closer look
 }
 $('enter').onclick = () => goTo('construct');
+$('lounge').onclick = () => goTo('construct', 'lounge');
 $('back').onclick = () => goTo('dressing');
 
 // ---------- The manifesto ----------
@@ -333,7 +341,8 @@ function makeCard(x, title, note) { // a small card standing on the television
   write(title, note); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
   const card = new THREE.Mesh(new THREE.BoxGeometry(0.29, 0.121, 0.006), [0, 1, 2, 3, 4, 5].map((i) => new THREE.MeshStandardMaterial(i === 4 ? { map: t, roughness: 0.9 } : { color: 0xd8cfbd, roughness: 0.9 })));
   card.position.set(x, tv.box.max.y + 0.055, -1.2); card.rotation.x = -0.2; construct.add(card);
-  return { card, write, box: new THREE.Box3(new THREE.Vector3(x - 0.16, tv.box.max.y - 0.005, -1.38), new THREE.Vector3(x + 0.16, tv.box.max.y + 0.15, -1.08)) };
+  const box = new THREE.Box3(), move = (x) => { card.position.x = x; box.min.set(x - 0.16, tv.box.max.y - 0.005, -1.38); box.max.set(x + 0.16, tv.box.max.y + 0.15, -1.08); };
+  move(x); return { card, write, box, move };
 }
 function readManifesto() {
   if (session) { // a headset cannot show another website inside the room, so step out first
@@ -345,7 +354,7 @@ function readManifesto() {
 // ---------- Running the show ----------
 let showWasOn = false;
 async function toggleShow() {
-  if (place !== 'construct' || jump || passing) return;
+  if (place !== 'construct' || !hasCinema() || jump || passing) return;
   if (cinema.showing) { cinema.finish(); face(0); }
   else {
     if (tv.playing) await switchSound();
@@ -424,18 +433,19 @@ function standUp() { if (seat) walkTo(inFrontOf(seat)); }
 function showButtons() {
   $('stand').hidden = !seat;
   const here = place === 'dressing';
-  $('enter').hidden = !here; for (const b of ['back', 'leather', 'character', 'sound', 'show']) $(b).hidden = here || (cinema.showing && (b === 'leather' || b === 'character'));
+  $('enter').hidden = $('lounge').hidden = !here; for (const b of ['back', 'leather', 'character', 'sound', 'show']) $(b).hidden = here || (cinema.showing && (b === 'leather' || b === 'character'));
+  if (!hasCinema()) $('show').hidden = true;
   $('next').hidden = here || !cinema.showing || cinema.film < 0;
   $('show').textContent = cinema.showing ? 'Back to the TV' : 'Cinema';
   if (here) {
     $('hint').textContent = dressing.chosen < 0 ? (touchScreen ? 'Tap' : 'Click') + ' an outfit to choose who you are.'
-      : `You are ${CHARACTERS[dressing.chosen].name}. ${touchScreen ? 'Tap' : 'Click'} the mirror for a closer look, pick someone else, or go through the door.`;
+      : `You are ${CHARACTERS[dressing.chosen].name}. ${touchScreen ? 'Tap' : 'Click'} the mirror for a closer look, pick someone else, or go through a door.`;
     return;
   }
   if (cinema.showing) { $('hint').textContent = (touchScreen ? 'Tap' : 'Click') + (cinema.film < 0 ? ' a film to watch it, or a chair for the best seat.' : ' the screen to pause or change film, or a chair for the best seat.'); return; }
   $('hint').textContent = seat
     ? 'Drag to look around. ' + (touchScreen ? 'Tap' : 'Click') + ' the other chair or the floor to move.'
-    : (touchScreen ? 'Drag to look around. Tap' : 'Drag to look around. Click') + ' the floor to walk, a chair to sit, or the TV to hear it. Its remote opens the cinema.';
+    : (touchScreen ? 'Drag to look around. Tap' : 'Drag to look around. Click') + ' the floor to walk, a chair to sit, or the TV to hear it.' + (hasCinema() ? ' Its remote opens the cinema.' : '');
 }
 
 const caster = new THREE.Raycaster(), localRay = new THREE.Ray(), hit = new THREE.Vector3();
@@ -458,7 +468,7 @@ function pick(e) {
   localRay.copy(caster.ray).applyMatrix4(tvInverse);
   if (localRay.intersectBox(tv.box, hit) && hit.distanceTo(localRay.origin) < near) { near = hit.distanceTo(localRay.origin); best = { tv: true }; }
   if (caster.ray.intersectBox(sign.box, hit) && hit.distanceTo(caster.ray.origin) < near + 0.3) best = { read: true };
-  if (caster.ray.intersectBox(ticket.box, hit) && hit.distanceTo(caster.ray.origin) < near + 0.3) best = { show: true };
+  if (hasCinema() && caster.ray.intersectBox(ticket.box, hit) && hit.distanceTo(caster.ray.origin) < near + 0.3) best = { show: true };
   if (cinema.wide > 0.9 && !best) { const on = caster.intersectObject(cinema.mesh)[0]; if (on) best = { film: true, uv: on.uv }; }
   if (caster.ray.distanceToPoint(tv.remote.position) < 0.07 && tv.remote.position.distanceTo(caster.ray.origin) < near + 0.6) best = { tv: true, remote: true };
   }
@@ -517,7 +527,7 @@ const lift = (e) => {
   if (!fingers.size) canvas.classList.remove('dragging');
   if (e.type !== 'pointerup' || travelled >= 7 || multi || inVR()) return;
   const p = pick(e);
-  if (p?.read) readManifesto(); else if (p?.show) toggleShow(); else if (p?.film) cinema.press(p.uv); else if (p?.dressing) useDressing(p); else if (p?.remote) toggleShow(); else if (p?.tv) switchSound(); else if (p?.chair) sit(p.chair); else if (p?.floor) walkTo(p.floor);
+  if (p?.read) readManifesto(); else if (p?.show) toggleShow(); else if (p?.film) cinema.press(p.uv); else if (p?.dressing) useDressing(p); else if (p?.remote && hasCinema()) toggleShow(); else if (p?.tv) switchSound(); else if (p?.chair) sit(p.chair); else if (p?.floor) walkTo(p.floor);
 };
 canvas.addEventListener('pointerup', lift);
 canvas.addEventListener('pointercancel', lift);
@@ -693,8 +703,9 @@ function moveHands(dt) {
 
 // A short written welcome, shown until the first jump.
 const GREETING = {
-  dressing: ['Welcome. First, choose who you are.', 'Hold the trigger, point at an outfit and let go.', 'Point at the floor to move, and see yourself in the mirror.', 'Then point at the door on the right to enter the construct.'],
-  construct: ['Hold the trigger and point at the floor or a chair.', 'Let go to move there, or to sit down.', 'Push a thumbstick left or right to turn.', 'Press A or X to switch the chairs.', 'Squeeze the grip to pick up the TV remote. With it:', 'trigger for sound, thumbstick for volume, A or X for the cinema.', 'Hold B or Y to go back to the dressing room.'],
+  dressing: ['Welcome. First, choose who you are.', 'Hold the trigger, point at an outfit and let go.', 'Point at the floor to move, and see yourself in the mirror.', 'Then point at a door: the construct is on the right,', 'and the Zebra Lounge is on the left.'],
+  construct: ['Hold the trigger and point at the floor or a chair.', 'Let go to move there, or to sit down.', 'Push a thumbstick left or right to turn.', 'Press A or X to switch the chairs.', 'Squeeze the grip to hold the TV remote.', 'Trigger for sound, thumbstick for volume.', 'Hold B or Y to go back to the dressing room.'],
+  lounge: ['Hold the trigger and point at the floor or a chair.', 'Let go to move there, or to sit down.', 'Push a thumbstick left or right to turn.', 'Press A or X to switch the chairs.', 'Squeeze the grip to pick up the TV remote. With it:', 'trigger for sound, thumbstick for volume, A or X for the cinema.', 'Hold B or Y to go back to the dressing room.'],
 };
 const card = (() => {
   const c = document.createElement('canvas'); c.width = 1024; c.height = 710; const g = c.getContext('2d');
@@ -711,7 +722,7 @@ const card = (() => {
 const greeted = new Set();
 function welcome({ x, z, yaw = 0 }) { // once for each place
   if (cinema.active) return;
-  if (greeted.has(place)) return; greeted.add(place); card.write(place);
+  const here = place === 'dressing' ? place : room; if (greeted.has(here)) return; greeted.add(here); card.write(here);
   // in the dressing room it hangs to the left, clear of the mirror
   const turn = yaw + (place === 'dressing' ? 0.75 : 0), far = 1.7;
   card.position.set(x - Math.sin(turn) * far, seat ? 1.68 : 1.82, z - Math.cos(turn) * far); card.rotation.y = turn; card.visible = true;
@@ -767,7 +778,7 @@ function aimArc(h) {
     if (place === 'dressing') { const d = dressing.touch(at); if (d) target = { dressing: true, ...d }; } else {
     for (const c of chairs) if (c !== seat && BOX.containsPoint(local.copy(at).applyMatrix4(c.inverse))) target = { chair: c };
     if (!target && sign.box.containsPoint(at)) target = { read: true };
-    if (!target && ticket.box.containsPoint(at)) target = { show: true };
+    if (!target && hasCinema() && ticket.box.containsPoint(at)) target = { show: true };
     if (!target && tv.box.containsPoint(local.copy(at).applyMatrix4(tvInverse))) target = { tv: true };
     }
     if (!target && at.y <= 0) target = { floor: pushOut(at.clone().setY(0)) };
@@ -830,7 +841,7 @@ function vrFrame(now, dt, frame) {
     const swap = !!pad?.buttons[4]?.pressed; // A or X: change the leather
     if (place === 'construct') {
       if (swap && !h.swap) h.pressed = cinema.showing ? 0 : -1; // -1: this press has done its work
-      if (swap && !h.swap && !cinema.showing) { if (h.remote) toggleShow(); else switchLeather(); } // the remote turns the cinema on
+      if (swap && !h.swap && !cinema.showing) { if (h.remote && hasCinema()) toggleShow(); else switchLeather(); } // the remote turns the cinema on
       if (cinema.showing && h.pressed >= 0) { // in the cinema a press skips to the next film, and holding goes back to the television
         if (swap) { h.pressed += dt; if (h.pressed > 0.9) { h.pressed = -1; toggleShow(); } } else if (h.swap) { h.pressed = -1; cinema.next(); }
       }

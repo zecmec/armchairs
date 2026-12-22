@@ -2,7 +2,7 @@
 // Browsers keep copies of files for a while. "no-cache" means: ask the website whether
 // each copy is still current, and download it again only if it has changed.
 // The version number lives in index.html. Raise it with every update.
-const FILES = ['./', 'main.js', 'tv.js', 'cinema.js', 'films.js', 'hands.js', 'people.js', 'dressing.js', 'chair.js', 'room.js', 'broadcast.js', 'style.css'];
+const FILES = ['./', 'main.js', 'tv.js', 'cinema.js', 'films.js', 'hands.js', 'people.js', 'dressing.js', 'rooms.js', 'chair.js', 'room.js', 'broadcast.js', 'style.css'];
 const page = document.documentElement;
 
 async function refresh() {
