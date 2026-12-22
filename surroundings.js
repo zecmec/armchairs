@@ -1,14 +1,20 @@
 // Walls, floors and light for people's own rooms. The plain construct uses none of them.
 import * as THREE from './lib/three.module.js';
+import { HALLS, HALL_FLOORS, FLOOR_NAMES, CEILINGS, HALF, TALL, hallFor, flooring } from './halls.js';
+import { makeHall } from './deco.js';
+import { lampsAt, lampPower, NEAR } from './palette.js';
 
-export const HALF = 5, HEIGHT = 3.3; // a walled room is 10 metres square
-export const WALLS = { none: { name: 'Endless white', show: '#f3f2f0' }, club: { name: 'Club panelling', show: 'linear-gradient(#173c2c 0 62%,#4a1f10 62%)' }, brick: { name: 'Old brick', show: '#8d4a35' }, plaster: { name: 'Plain plaster', show: '#ddd3c0' } };
-export const FLOORS = { none: { name: 'White floor', show: '#f3f2f0' }, parquet: { name: 'Parquet', show: '#8a5630' }, marble: { name: 'Marble tiles', show: 'conic-gradient(#1c1b1b 25%,#ece6da 0 50%,#1c1b1b 0 75%,#ece6da 0) 0 0/18px 18px' }, carpet: { name: 'Burgundy carpet', show: '#54141b' } };
+export { CEILINGS, HALF }; // a walled room is 10 metres square
+export const LOW = 3.3; // the simple walls; the tall halls are in halls.js
+export const WALLS = { none: { name: 'Endless white', show: '#f3f2f0' }, ...HALLS, club: { name: 'Club panelling', show: 'linear-gradient(#173c2c 0 62%,#4a1f10 62%)' }, brick: { name: 'Old brick', show: '#8d4a35' }, plaster: { name: 'Plain plaster', show: '#ddd3c0' } };
+export const FLOORS = { none: { name: 'White floor', show: '#f3f2f0' }, ...Object.fromEntries(Object.entries(FLOOR_NAMES).map(([k, [name, show]]) => [k, { name, show }])), parquet: { name: 'Parquet', show: '#8a5630' }, marble: { name: 'Marble tiles', show: 'conic-gradient(#1c1b1b 25%,#ece6da 0 50%,#1c1b1b 0 75%,#ece6da 0) 0 0/18px 18px' }, carpet: { name: 'Burgundy carpet', show: '#54141b' } };
 export const LIGHTS = {
-  day: { name: 'Bright day', show: '#ffffff', tint: [1, 1, 1], lamp: 2.1, colour: 0xfff6ea, sky: 0.88 },
-  evening: { name: 'Warm evening', show: '#d99a55', tint: [0.50, 0.36, 0.24], lamp: 1.25, colour: 0xffc587, sky: 0.36 },
-  night: { name: 'Night', show: '#1b2440', tint: [0.030, 0.038, 0.066], lamp: 0.42, colour: 0xa9bcff, sky: 0.10 },
+  cycle: { name: 'Day into night', show: 'linear-gradient(90deg,#ffffff,#d99a55 50%,#1b2440)' },
+  day: { name: 'Bright day', show: '#ffffff', tint: [1, 1, 1], lamp: 2.1, colour: 0xfff6ea, sky: 0.88, power: 0.12, hall: 'day' },
+  evening: { name: 'Warm evening', show: '#d99a55', tint: [0.50, 0.36, 0.24], lamp: 1.25, colour: 0xffc587, sky: 0.36, power: 0.6, hall: 'sunset' },
+  night: { name: 'Night', show: '#1b2440', tint: [0.030, 0.038, 0.066], lamp: 0.42, colour: 0xa9bcff, sky: 0.10, power: 1, hall: 'night' },
 };
+export const heightOf = (walls) => (HALLS[walls] ? TALL : LOW);
 
 function picture(w, h, paint) {
   const c = document.createElement('canvas'); c.width = w; c.height = h; let seed = 11;
@@ -50,23 +56,53 @@ const FLOOR_ART = { // [metres across, picture]
   carpet: [0.8, (g, w, h, rnd) => { g.fillStyle = '#4c1018'; g.fillRect(0, 0, w, h); for (let i = 0; i < 26000; i++) { g.fillStyle = `rgba(${rnd() < 0.5 ? '20,2,5' : '190,80,85'},.12)`; g.fillRect(rnd() * w, rnd() * h, 2, 2); } g.strokeStyle = 'rgba(196,150,86,.5)'; g.lineWidth = 3; const s = w / 2; for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) { const x = i * s, y = j * s; g.beginPath(); g.moveTo(x, y - 26); g.lineTo(x + 26, y); g.lineTo(x, y + 26); g.lineTo(x - 26, y); g.closePath(); g.stroke(); } }],
 };
 
-export function makeSurroundings(parent, floor, lamp, scene) { // floor: the shared floor's settings
-  const cache = {}, art = (key, make) => cache[key] ??= make();
+export function makeSurroundings(parent, follow, lamp, scene, fill, calm) { // follow: the shared floor and sky
+  const { floor } = follow, cache = {}, art = (key, make) => cache[key] ??= make();
   const paint = new THREE.MeshStandardMaterial({ roughness: 0.75 }), ceiling = new THREE.MeshBasicMaterial({ toneMapped: false });
+  paint.onBeforeCompile = (s) => { // lamps light the walls beside them
+    s.uniforms.placed = lampsAt; s.uniforms.lampPower = lampPower; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vAt, vOut;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvAt = (modelMatrix * vec4(position, 1.0)).xyz; vOut = mat3(modelMatrix) * normal;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vAt, vOut; ${NEAR}`).replace('#include <aomap_fragment>', 'reflectedLight.indirectDiffuse += nearLamps(vAt, normalize(vOut)) * diffuseColor.rgb;');
+  };
   const box = new THREE.Group(); box.visible = false; parent.add(box);
-  for (let i = 0; i < 4; i++) { const g = new THREE.PlaneGeometry(HALF * 2, HEIGHT), uv = g.attributes.uv; for (let j = 0; j < uv.count; j++) uv.setX(j, uv.getX(j) * 8); const m = new THREE.Mesh(g, paint); m.rotation.y = i * Math.PI / 2; m.position.set(-Math.sin(i * Math.PI / 2) * HALF, HEIGHT / 2, -Math.cos(i * Math.PI / 2) * HALF); box.add(m); }
-  const top = new THREE.Mesh(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rotateX(Math.PI / 2), ceiling); top.position.y = HEIGHT; box.add(top);
-  let shade = [1, 1, 1];
-  const dim = (k) => { ceiling.color.setRGB(shade[0] * 0.80 * k, shade[1] * 0.76 * k, shade[2] * 0.68 * k); paint.emissive.setRGB(...shade).multiplyScalar(0.3 * k); };
+  for (let i = 0; i < 4; i++) { const g = new THREE.PlaneGeometry(HALF * 2, LOW), uv = g.attributes.uv; for (let j = 0; j < uv.count; j++) uv.setX(j, uv.getX(j) * 8); const m = new THREE.Mesh(g, paint); m.rotation.y = i * Math.PI / 2; m.position.set(-Math.sin(i * Math.PI / 2) * HALF, LOW / 2, -Math.cos(i * Math.PI / 2) * HALF); box.add(m); }
+  const top = new THREE.Mesh(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rotateX(Math.PI / 2), ceiling); top.position.y = LOW; box.add(top);
+  let hall = null, built = '', walls = 'none', light = 'day', time = 0, dark = 0, shadow = null, mixed = null; const now = { tint: [1, 1, 1], lamp: 2.1, colour: new THREE.Color(0xfff6ea), sky: 0.88, fill: 0 }, other = new THREE.Color();
+  const blend = (a, b, k) => { now.tint = a.tint.map((v, i) => v + (b.tint[i] - v) * k); now.lamp = a.lamp + (b.lamp - a.lamp) * k; now.sky = a.sky + (b.sky - a.sky) * k; now.colour.set(a.colour).lerp(other.set(b.colour), k); now.fill = 0; lampPower.value = a.power + (b.power - a.power) * k; mixed = k > 0 ? 1 : null; };
+  function timeOfDay() { // the same slow day as in the Wood: one round lasts seven minutes
+    const D = [[0, 'day'], [0.14, 'day'], [0.36, 'evening'], [0.42, 'evening'], [0.6, 'night'], [0.9, 'night'], [1, 'day']]; let i = 1; while (i < D.length - 1 && D[i][0] < time) i++; const q = Math.min(1, Math.max(0, (time - D[i - 1][0]) / (D[i][0] - D[i - 1][0]))); blend(LIGHTS[D[i - 1][1]], LIGHTS[D[i][1]], q * q * (3 - 2 * q));
+  }
+  function show() { // puts the light we have worked out into the room
+    const k = 1 - 0.985 * dark, s = now.tint; floor.tint.value.setRGB(...s); ceiling.color.setRGB(s[0] * 0.80 * k, s[1] * 0.76 * k, s[2] * 0.68 * k); paint.emissive.setRGB(...s).multiplyScalar(0.3 * k);
+    if (hall) hall.dim(1 - 0.97 * dark); if (dark === 0) { lamp.intensity = now.lamp; lamp.color.copy(now.colour); scene.environmentIntensity = now.sky; fill.intensity = now.fill; } else lampPower.value *= 1 - 0.9 * dark;
+  }
   return {
-    dim(dark) { dim(1 - 0.985 * dark); }, // for the cinema
-    get walled() { return box.visible; },
-    set({ walls = 'none', floor: ground = 'none', light = 'day' }) {
-      box.visible = !!WALL_ART[walls];
-      if (box.visible) { paint.map = art('w' + walls, () => picture(512, 1024, WALL_ART[walls])); paint.emissiveMap = paint.map; paint.needsUpdate = true; }
-      floor.walled.value = box.visible ? 1 : 0; const f = FLOOR_ART[ground]; floor.laid.value = f ? 1 : 0;
-      if (f) { floor.ground.value = art('f' + ground, () => picture(1024, 1024, f[1])); floor.tile.value = f[0]; }
-      const l = LIGHTS[light] ?? LIGHTS.day; floor.tint.value.setRGB(...l.tint); lamp.intensity = l.lamp; lamp.color.set(l.colour); scene.environmentIntensity = l.sky; shade = l.tint; dim(1);
+    now, dim(d) { dark = d; }, // for the cinema
+    get walled() { return walls !== 'none'; }, get tall() { return heightOf(walls); }, get hall() { return hall; },
+    clear(spaces) { hall?.clear(spaces); }, // wall lamps make way for whatever hangs there
+    set shadow(v) { shadow = v; if (hall) hall.floor.shadow = v; }, showing(yes) { follow.show(!yes ? false : !hall); },
+    set(r) {
+      const { floor: ground = 'none', ceiling: lid = 'match' } = r; walls = r.walls ?? 'none'; const was = light; light = LIGHTS[r.light] ? r.light : 'day'; if (light === 'cycle' && was !== 'cycle') time = { day: 0.02, evening: 0.38, night: 0.6 }[was] ?? 0;
+      const f = FLOOR_ART[ground], h = HALL_FLOORS[ground], want = HALLS[walls] ? [walls, lid, ground].join() : '';
+      const laid = () => art('f' + ground, () => (h ? flooring(ground)() : picture(1024, 1024, f[1])));
+      if (want !== built) { hall?.free(); hall = null; built = want; if (want) { hall = makeHall(calm, hallFor(walls, lid, { make: h ? flooring(ground) : f ? () => picture(1024, 1024, f[1]) : () => picture(64, 64, (g) => { g.fillStyle = '#efece6'; g.fillRect(0, 0, 64, 64); }), across: h?.[0] ?? f?.[0] ?? 1, gloss: h?.[2] ?? (ground === 'carpet' ? 0 : ground === 'none' ? 0.35 : 0.5) }, lampsAt.value)); parent.add(hall.group); if (shadow) hall.floor.shadow = shadow; hall.mode = { cycle: 'auto' }[light] ?? LIGHTS[light].hall; hall.begin(); } }
+      if (hall) hall.mode = light === 'cycle' ? 'auto' : LIGHTS[light].hall;
+      box.visible = !!WALL_ART[walls]; if (box.visible) { paint.map = art('w' + walls, () => picture(512, 1024, WALL_ART[walls])); paint.emissiveMap = paint.map; paint.needsUpdate = true; }
+      floor.walled.value = box.visible ? 1 : 0; floor.laid.value = !hall && (f || h) ? 1 : 0; if (!hall && (f || h)) { floor.ground.value = laid(); floor.tile.value = h?.[0] ?? f[0]; }
+      if (parent.visible) follow.show(!hall); if (light === 'cycle') timeOfDay(); else blend(LIGHTS[light], LIGHTS[light], 0); this.update(0.001, 0); show();
+    },
+    update(dt, seconds) { // true while the light is moving
+      if (hall) { hall.update(dt, seconds); const n = hall.now; now.lamp = n.key[0]; now.colour.setRGB(n.key[1], n.key[2], n.key[3]); now.sky = n.sky; now.fill = n.fill[0]; fill.color.setRGB(n.fill[1], n.fill[2], n.fill[3]); now.tint = hall.soft.toArray(); lampPower.value = 0.12 + 0.88 * hall.uniforms.lamps.value * hall.uniforms.lamps.value; show(); return light === 'cycle' || hall.night > 0.02 || dt < 0.01; }
+      if (light === 'cycle') { time = (time + dt / 420) % 1; timeOfDay(); show(); return true; } if (dark > 0) show(); return false;
     },
   };
 }
+export function surfaceArt(kind, key) { // the picture of a wall, floor or ceiling and how big it is, for its button
+  if (kind === 'walls') { const h = HALLS[key]; if (key === 'newyork') return { image: walnutArt().image, wide: 10 / 7, tall: TALL, view: TALL }; if (h?.picture) return { image: h.picture().image, wide: 10 / 7, tall: TALL, view: TALL }; const old = WALL_ART[key]; return old ? { image: picture(256, 512, (g, w, ...more) => { const c = document.createElement('canvas'); c.width = 512; c.height = 1024; old(c.getContext('2d'), 512, 1024, ...more.slice(1)); g.drawImage(c, 0, 0, 256, 512); }).image, wide: 1.25, tall: LOW, view: LOW } : null; }
+  if (kind === 'floor') { const f = FLOOR_ART[key], h = HALL_FLOORS[key]; return h ? { image: flooring(key)().image, wide: h[0], tall: h[0], view: 2 } : f ? { image: picture(1024, 1024, f[1]).image, wide: f[0], tall: f[0], view: 2 } : null; }
+  const c = CEILINGS[key]; return c?.art ? { image: c.art().image, wide: c.across, tall: c.across, view: 2.5 } : null;
+}
+const walnutArt = () => picture(320, 1075, (g, w, h, rnd) => { // walnut below, glass bricks and a tall window above
+  g.fillStyle = '#b9d3d2'; g.fillRect(0, 0, w, h * 0.43); for (let j = 0; j < 11; j++) for (let i = 0; i < 8; i++) { g.fillStyle = `hsl(172 26% ${74 + rnd() * 16}%)`; g.fillRect(i * w / 8 + 2, j * 42 + 2, w / 8 - 4, 38); }
+  g.fillStyle = '#17110f'; g.fillRect(w * 0.28, 0, w * 0.44, h * 0.43); g.fillStyle = '#e4eff0'; g.fillRect(w * 0.32, 20, w * 0.36, h * 0.4); g.fillStyle = '#c39a52'; for (const x of [0.44, 0.56]) g.fillRect(w * x, 20, 5, h * 0.4); for (let y = 60; y < h * 0.4; y += 80) g.fillRect(w * 0.32, y, w * 0.36, 5);
+  plank(g, 0, h * 0.43, w, h * 0.57, 20, 24, rnd, false); for (const x of [w * 0.06, w * 0.54]) { plank(g, x, h * 0.5, w * 0.4, h * 0.26, 24, 33, rnd, false); plank(g, x, h * 0.8, w * 0.4, h * 0.14, 24, 33, rnd, false); } g.fillStyle = '#c39a52'; for (const y of [0.43, 0.45, 0.775, 0.96]) g.fillRect(0, h * y, w, 7);
+});

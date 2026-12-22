@@ -4,6 +4,7 @@
 import * as THREE from './lib/three.module.js';
 import { zebraStripes, hideHair } from './chair.js';
 
+const tintFor = (hex) => { const c = new THREE.Color(hex); return [c.r / 0.60, c.g / 0.52, c.b / 0.41]; }; // evens out the warm colour of the hair
 export const COVERS = {
   red: { name: 'Red leather', dye: '#4e0d0f', worn: [0.30, 0.085, 0.05], show: '#6a1518' },
   tan: { name: 'Tan leather', dye: '#7a3f1a', worn: [0.50, 0.27, 0.13], show: '#94552a' },
@@ -24,7 +25,7 @@ function pattern(at) {
   t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; return t;
 }
 const PATTERNS = {
-  zebra: zebraStripes,
+  zebra: zebraStripes, velvet: () => pattern(() => 1.5),
   cow: () => pattern((u, v) => 4 * (0.24 + Math.sin(u * 7.3 + 1.7 * Math.sin(v * 4.1)) * Math.sin(v * 6.7 + 1.9 * Math.sin(u * 3.7 + 1)) + 0.35 * Math.sin(u * 19 + 2 * Math.sin(v * 13)) * Math.sin(v * 17))),
   leopard: () => {
     const CELL = 0.075, rnd = (i, j, k) => { const s = Math.sin(i * 127.1 + j * 311.7 + k * 74.7) * 43758.5; return s - Math.floor(s); };

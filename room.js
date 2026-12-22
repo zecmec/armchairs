@@ -1,5 +1,6 @@
 // The endless white space, the lamp, and the soft shadows on the floor.
 import * as THREE from './lib/three.module.js';
+import { lampsAt, lampPower, NEAR } from './palette.js';
 
 export const LAMP = new THREE.Vector3(-0.35, 1, 0.62).normalize();
 
@@ -33,16 +34,16 @@ export function buildRoom(scene, shadow) {
       ${DITHER} }`,
   }));
   const floor = new THREE.Mesh(new THREE.CircleGeometry(190, 48).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
-    uniforms: { shadow: { value: shadow }, dark, shade, glow, screen, tint, laid, walled, tile, ground },
+    uniforms: { shadow: { value: shadow }, dark, shade, glow, screen, tint, laid, walled, tile, ground, placed: lampsAt, lampPower },
     vertexShader: 'varying vec2 w; void main() { vec4 p = modelMatrix * vec4(position, 1.0); w = p.xz; gl_Position = projectionMatrix * viewMatrix * p; }',
-    fragmentShader: `uniform sampler2D shadow, ground; uniform float dark, shade, laid, walled, tile; uniform vec3 glow, screen, tint; varying vec2 w; void main() {
+    fragmentShader: `uniform sampler2D shadow, ground; uniform float dark, shade, laid, walled, tile; uniform vec3 glow, screen, tint; varying vec2 w; ${NEAR} void main() {
       float r = length(w);
       vec3 c = mix(vec3(0.955, 0.952, 0.945), ${HORIZON}, smoothstep(0.5, 13.0, r));
       vec3 cloth = texture2D(ground, w / tile).rgb;
       c = mix(c, cloth, laid * max(walled, 1.0 - smoothstep(4.6, 7.0, r)));
       float light = texture2D(shadow, w / ${AREA.toFixed(1)} + 0.5).r;
       light = mix(1.0, light, shade); light = mix(light, 1.0, smoothstep(${(AREA * 0.36).toFixed(2)}, ${(AREA * 0.49).toFixed(2)}, r));
-      c *= mix(vec3(0.10, 0.078, 0.074), vec3(1.0), light) * mix(1.0, 0.007, dark) * tint;
+      c *= mix(vec3(0.10, 0.078, 0.074), vec3(1.0), light) * mix(1.0, 0.007, dark) * (tint + nearLamps(vec3(w.x, 0.0, w.y), vec3(0.0, 1.0, 0.0)) * mix(0.5, 1.0, light));
       vec2 away = vec2(max(abs(w.x) - screen.x, 0.0), w.y - screen.y);
       c += glow * light * dark * 0.34 / (1.0 + 0.11 * dot(away, away)) * smoothstep(-0.2, 1.2, away.y);
       ${DITHER} }`,

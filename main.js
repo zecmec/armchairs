@@ -14,7 +14,8 @@ import { TIMES } from './deco.js';
 import { EVENING } from './stock.js';
 import { ROOMS } from './rooms.js';
 import { Cover, COVERS, fur } from './covers.js';
-import { makeSurroundings, HALF, LIGHTS } from './surroundings.js';
+import { lampsAt, lampPower, NEAR } from './palette.js';
+import { makeSurroundings, HALF, surfaceArt } from './surroundings.js';
 import { makeBuilder, memory, roomOf, save } from './builder.js';
 import { lighter } from './items.js';
 import { makePanel, makeBoard } from './toolkit.js';
@@ -67,17 +68,18 @@ function shaded(settings, isLeather = false, cover = roomCover) {
   m.onBeforeCompile = (s) => {
     if (isLeather) { for (const k of ['zebra', 'stripes', 'dye', 'worn', 'coat']) s.uniforms[k] = cover[k]; s.uniforms.fur = fur; }
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec4 bake; attribute vec2 hide; varying vec4 vBake; varying vec2 vHide;')
+      .replace('#include <common>', `#include <common>\nattribute vec4 bake; attribute vec2 hide; varying vec4 vBake; varying vec2 vHide; varying vec3 vNear; ${NEAR}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-        vBake = bake;
+        vBake = bake; vNear = placed[0].w > 0.0 ? nearLamps((modelMatrix * vec4(position, 1.0)).xyz, normalize(mat3(modelMatrix) * normal)) * bake.x : vec3(0.0);
         vHide = hide;`);
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec4 vBake; varying vec2 vHide;' + (isLeather ? ' uniform float zebra; uniform vec3 dye, worn, coat; uniform sampler2D stripes, fur;' : ''))
+      .replace('#include <common>', '#include <common>\nvarying vec4 vBake; varying vec2 vHide; varying vec3 vNear;' + (isLeather ? ' uniform float zebra; uniform vec3 dye, worn, coat; uniform sampler2D stripes, fur;' : ''))
       .replace('#include <aomap_fragment>', `
         reflectedLight.indirectDiffuse *= vBake.x;
         reflectedLight.indirectSpecular *= vBake.x * vBake.x;
         reflectedLight.directDiffuse *= vBake.y;
-        reflectedLight.directSpecular *= vBake.y;`);
+        reflectedLight.directSpecular *= vBake.y; reflectedLight.indirectDiffuse += vNear * diffuseColor.rgb * (1.0 - 0.6 * metalnessFactor);`);
+    s.uniforms.placed = lampsAt; s.uniforms.lampPower = lampPower;
     if (isLeather) s.fragmentShader = s.fragmentShader
       .replace('#include <map_fragment>', `
         float fade = texture2D(normalMap, vNormalMapUv * 0.43 + 0.17).a;
@@ -194,7 +196,7 @@ const markerDot = new THREE.Mesh(new THREE.CircleGeometry(0.03, 20).rotateX(-Mat
 marker.add(markerDot); marker.renderOrder = 5; markerDot.renderOrder = 5; marker.visible = false;
 scene.add(marker);
 
-let glowing = null;
+let glowing = null, level = 0;
 function highlight(chair) {
   if (chair === glowing) return;
   if (glowing?.leather) glowing.leather.emissiveIntensity = 0;
@@ -322,10 +324,10 @@ let passing = null;
 function arrive(where) {
   if (cinema.active) { cinema.cut(); lightTheRoom(); showWasOn = false; }
   jukebox.pause(); if (where !== 'dressing') radio.pause(); if (where === 'dressing') { builder.leave(); surroundings.set({}); showDoors(); }
-  place = where; const there = where === 'construct'; if (there) furnish(nextRoom); fill.intensity = 0; followVisitor.show(there); document.body.classList.remove('dark');
+  place = where; const there = where === 'construct'; if (there) furnish(nextRoom); fill.intensity = 0; surroundings.showing(there); document.body.classList.remove('dark');
   construct.visible = there; dressing.group.visible = !there; dressing.leave(null); dressing.hover(null);
   if (me3d) me3d.group.visible = false;
-  followVisitor.shadow(shadows[where]); seat = null; seatPeople(); highlight(null); marker.visible = false;
+  shadeFloor(shadows[where]); seat = null; seatPeople(); highlight(null); marker.visible = false;
   if (!there && tv.playing) switchSound();
   showButtons(); wake(800); if (!there) setTimeout(startMusic, 900);
 }
@@ -343,7 +345,7 @@ function furnish(id) { // puts in, or takes away, what belongs to one room only
   const cover = mine?.cover ?? ROOMS[id].cover; roomCover.set(cover, true); wear(cover);
   if (id !== 'construct') matchDressing(cover); // the plain construct's red only counts once you choose it
   surroundings.set(mine ?? {}); if (painter) { painter.stop(); painter = null; }
-  builder.enter(mine ? id : null).then((ok) => { if (ok && mine) { paintLater(0); showButtons(); wake(600); } }, () => { $('hint').textContent = 'The things in this room could not be loaded. Please check the connection and come in again.'; });
+  builder.enter(mine ? id : null).then((ok) => { if (ok && mine) { surroundings.clear(builder.spaces); paintLater(0); showButtons(); wake(600); } }, () => { $('hint').textContent = 'The things in this room could not be loaded. Please check the connection and come in again.'; });
 }
 function goTo(where, which = 'construct') {
   if (passing || jump || where === place) return;
@@ -390,7 +392,7 @@ $('lounge').onclick = () => goTo('construct', 'lounge');
 for (const i of [0, 1]) $('own' + i).onclick = () => goTo('construct', memory.rooms[i].id);
 
 // ---------- The toolkit ----------
-const surroundings = makeSurroundings(construct, followVisitor.floor, lamp, scene);
+const surroundings = makeSurroundings(construct, followVisitor, lamp, scene, fill, calm.matches);
 const grown = ambient.map((a, i) => withShading(shapes[i], a, a.map((v) => Math.sqrt(v)))); // an armchair that may face any way
 const builder = makeBuilder({ parent: construct, shaded, grain, woodMap: (() => { const t = walnutGrain(); t.repeat.set(0.62, 0.2); return t; })(), wingback: grown.map((g, i) => lighter(g, i === 2 ? 0.005 : 0.013)), changed: toolkitChanged, jukebox, moved: () => wake(300), portrait,
   kit: { left: { group: chairs[0].group, box: BOX, moved: (d) => chairMoved(chairs[0], d) }, right: { group: chairs[1].group, box: BOX, moved: (d) => chairMoved(chairs[1], d) }, tv: { group: tv.group, box: tv.box, meshes: tv.solid, moved: tvMoved } } });
@@ -405,6 +407,10 @@ builder.startCover = () => roomCover.id;
 
 builder.plain = () => ({ cover: roomCover.id, walls: 'none', floor: 'none', light: 'day', cinema: false });
 builder.choseCover = matchDressing;
+builder.surface = (id) => { // a small picture of a wall, a floor or a ceiling
+  const [kind, key] = id.split(':'), c = document.createElement('canvas'); c.width = 160; c.height = 120; const g = c.getContext('2d'), p = surfaceArt(kind, key); if (!p) { g.fillStyle = '#f3f2f0'; g.fillRect(0, 0, 160, 120); return c; }
+  g.imageSmoothingQuality = 'high'; g.fillStyle = '#cfe3ea'; g.fillRect(0, 0, 160, 120); const { image, wide, tall } = p, k = 120 / p.view; for (let y = 0; y < 120; y += k * tall) for (let x = 0; x < 160; x += k * wide) g.drawImage(image, x, y, k * wide + 0.5, k * tall + 0.5); return c;
+};
 builder.blocked = (x, z) => { const q = pushOut(new THREE.Vector3(x, 0, z)); return Math.hypot(q.x - x, q.z - z) > 0.01; };
 builder.viewpoint = () => { // a spot on the floor a little ahead of you, and the way to face you
   let x = me.x, z = me.z, yaw = me.yaw; if (inVR()) { headWorld(at); x = at.x; z = at.z; yaw = rig.rotation.y + head.yaw; }
@@ -412,7 +418,8 @@ builder.viewpoint = () => { // a spot on the floor a little ahead of you, and th
 };
 function toolkitChanged(what) {
   if (what === 'new') { room = builder.room.id; showDoors(); }
-  if (what === 'new' || what === 'look') { const r = builder.room; if (r) { if (roomCover.id !== r.cover) wear(r.cover); surroundings.set(r); readyCinema(); showButtons(); } }
+  if (what === 'new' || what === 'look') { const r = builder.room; if (r) { if (roomCover.id !== r.cover) wear(r.cover); surroundings.set(r); lightTheRoom(); readyCinema(); showButtons(); } }
+  if (what !== 'open') surroundings.clear(builder.spaces);
   if (what === 'named') showDoors();
   if (what === 'deleted') { showDoors(); goTo('dressing'); }
   if (what === 'things') { if (seat && !allSeats().includes(seat)) { if (inVR()) seat = null; else standUp(); } else if (seat && !inVR() && Math.hypot(seat.head.x - me.x, seat.head.z - me.z) > 0.01) sit(seat); seatPeople(); showButtons(); paintLater(350); }
@@ -426,7 +433,7 @@ let painter = null, paintAt = 0, ownShadow = null, ownReady = false;
 function paintLater(ms) { paintAt = performance.now() + ms; wake(ms + 700); }
 function paintSome(now) {
   if (paintAt && now >= paintAt && !builder.holding && !builder.sliding) { paintAt = 0; painter?.stop(); painter = canBuild() ? shadowPainter(renderer, [...here().flatMap((c) => c.group.children), ...(tv.group.visible ? tv.solid : []), ...builder.meshes]) : null; }
-  if (painter) { wake(200); if (painter.step(inVR() ? 8 : 32)) { ownShadow?.free(); ownShadow = painter; ownReady = true; followVisitor.shadow(painter.picture); painter = null; } }
+  if (painter) { wake(200); if (painter.step(inVR() ? 8 : 32)) { ownShadow?.free(); ownShadow = painter; ownReady = true; shadeFloor(painter.picture); painter = null; } }
   else if (builder.open && !builder.holding && builder.paintNext()) { drawPanel(); board.draw(); wake(200); }
 }
 // A small picture of an item for the toolkit.
@@ -442,6 +449,7 @@ function portrait(group, box) {
 }
 $('back').onclick = () => goTo('dressing');
 
+function shadeFloor(picture) { followVisitor.shadow(picture); surroundings.shadow = picture; } // whichever floor is showing gets the soft shadows
 // ---------- The manifesto ----------
 // We link to it and never copy it. Nothing contacts the other site until someone chooses the link.
 const sign = makeCard(-0.17, 'Read the manifesto', 'opens on another website'), ticket = makeCard(0.17, 'Cinema', 'choose a film to watch');
@@ -497,14 +505,15 @@ cinema.close = toggleShow;
 cinema.changed = () => { showButtons(); wake(300); };
 const fromScreen = new THREE.Vector3(0, 4.5, -9), white = new THREE.Color(0xf3f2f0), black = new THREE.Color(0x040404), ink = new THREE.Color(0x7a1a1e), chalk = new THREE.Color(0xe0a49c);
 function lightTheRoom() { // the lamp fades, and the big screen takes over as the light in the room
-  const d = cinema.dark, g = cinema.glow, bright = Math.max(g.r, g.g, g.b, 0.001), usual = LIGHTS[mine()?.light] ?? LIGHTS.day; surroundings.dim(d);
+  const d = cinema.dark, g = cinema.glow, bright = Math.max(g.r, g.g, g.b, 0.001), usual = surroundings.now; surroundings.dim(d); fill.intensity = usual.fill * (1 - d);
   lamp.position.copy(LAMP).multiplyScalar(10).lerp(fromScreen, S(0.5, 0.95, d));
   lamp.intensity = usual.lamp * (1 - S(0, 0.7, d)) + 1.5 * bright * cinema.wide * S(0.7, 1, d);
-  lamp.color.set(usual.colour); if (d > 0.7) lamp.color.lerp(point3.setRGB(g.r / bright, g.g / bright, g.b / bright), S(0.7, 1, d));
+  lamp.color.copy(usual.colour); if (d > 0.7) lamp.color.lerp(point3.setRGB(g.r / bright, g.g / bright, g.b / bright), S(0.7, 1, d));
   scene.environmentIntensity = usual.sky * (1 - d) + d * (0.035 + 0.1 * bright * cinema.wide);
+  builder.makeWay(cinema.turn > 0.5 ? BIG : null);
   followVisitor.dark.value = d; followVisitor.glow.value.copy(g).multiplyScalar(cinema.wide);
   if (!(inVR() && seat) && turned !== cinema.turn) { turnChairs(cinema.turn); seatPeople(); if (builder.room && (turned === 0 || turned === 1)) paintLater(0); restRemote(); }
-  followVisitor.shade.value = Math.abs(turned * 2 - 1); if (place === 'construct') followVisitor.shadow(builder.room && ownReady ? ownShadow.picture : turned > 0.5 ? shadows.show : shadows.construct);
+  followVisitor.shade.value = Math.abs(turned * 2 - 1); if (place === 'construct') shadeFloor(builder.room && ownReady ? ownShadow.picture : turned > 0.5 ? shadows.show : shadows.construct);
   tv.switchedOff(cinema.off);
   blink.material.color.lerpColors(white, black, d); markerPaint.color.lerpColors(ink, chalk, d); arc.material.color.copy(markerPaint.color); for (const h of hands) h.ray.material.color.copy(markerPaint.color);
   document.body.classList.toggle('dark', d > 0.5);
@@ -592,7 +601,7 @@ function pick(e) {
   if (cinema.wide > 0.9 && !best) { const on = caster.intersectObject(cinema.mesh)[0]; if (on) best = { film: true, uv: on.uv }; }
   if (tv.remote.visible && caster.ray.distanceToPoint(tv.remote.position) < 0.07 && tv.remote.position.distanceTo(caster.ray.origin) < near + 0.6) best = { tv: true, remote: true };
   }
-  if (place === 'construct') { const thing = builder.look(caster.ray, near, false); if (thing?.thing.does === 'jukebox' && !cinema.active) return { juke: true, style: thing.thing.recipe.player, uv: builder.faceAt(thing.thing, caster.ray) }; if (thing && !best && !thing.thing.hung) return null; } // a block is in the way
+  if (place === 'construct') { const thing = builder.look(caster.ray, near, false); if (thing?.thing.recipe.switch && !cinema.active) return { flick: true }; if (thing?.thing.recipe.deck && !best) return { floor: thing.at.clone() }; if (thing?.thing.does === 'jukebox' && !cinema.active) return { juke: true, style: thing.thing.recipe.player, uv: builder.faceAt(thing.thing, caster.ray) }; if (thing && !best && (!thing.thing.hung || thing.thing.stands) && !thing.thing.recipe.walk) return null; } // a block is in the way
   if (best) return best;
   if (caster.ray.intersectPlane(ground, hit) && hit.distanceTo(caster.ray.origin) < 25) return { floor: hit.clone() };
   return null;
@@ -602,9 +611,9 @@ function hover(e) {
   highlight(p?.chair ?? null); cinema.point(p?.film && p.uv); jukebox.point(p?.juke && p.uv, p?.style); radio.point(p?.music && p.uv);
   dressing.hover(p);
   tv.pointAt(p?.tv && !p.remote); tv.glow(p?.remote ? 0.5 : 0);
-  canvas.classList.toggle('over-chair', !!(p?.chair || p?.tv || p?.read || p?.show || p?.film || p?.juke || p?.music || p?.light >= 0 || p?.slot >= 0 || p?.door || p?.mirror));
+  canvas.classList.toggle('over-chair', !!(p?.chair || p?.tv || p?.read || p?.show || p?.film || p?.juke || p?.flick || p?.music || p?.light >= 0 || p?.slot >= 0 || p?.door || p?.mirror));
   marker.visible = !!p?.floor;
-  if (p?.floor) marker.position.copy(pushOut(p.floor)).setY(0.004);
+  if (p?.floor) { marker.position.copy(pushOut(p.floor)); marker.position.y = 0.004 + (place === 'construct' ? builder.floorAt(marker.position.x, marker.position.z) : 0); }
   wake();
 }
 function step(forward, sideways) {
@@ -652,7 +661,7 @@ const lift = (e) => {
   if (e.type !== 'pointerup' || travelled >= 7 || multi || inVR()) return;
   const p = pick(e);
   if (builder.open) { if (builder.chosen) builder.choose(null); if (p?.floor) walkTo(p.floor); return; }
-  if (p?.juke) jukebox.press(p.uv, p.style); else if (p?.read) readManifesto(); else if (p?.show) toggleShow(); else if (p?.film) cinema.press(p.uv); else if (p?.dressing) useDressing(p); else if (p?.remote && hasCinema()) toggleShow(); else if (p?.tv) switchSound(); else if (p?.chair) sit(p.chair); else if (p?.floor) walkTo(p.floor);
+  if (p?.juke) jukebox.press(p.uv, p.style); else if (p?.flick) builder.nextLight(); else if (p?.read) readManifesto(); else if (p?.show) toggleShow(); else if (p?.film) cinema.press(p.uv); else if (p?.dressing) useDressing(p); else if (p?.remote && hasCinema()) toggleShow(); else if (p?.tv) switchSound(); else if (p?.chair) sit(p.chair); else if (p?.floor) walkTo(p.floor);
 };
 canvas.addEventListener('pointerup', lift);
 canvas.addEventListener('pointercancel', lift);
@@ -731,14 +740,15 @@ function screenFrame(now, dt) {
     if (t >= 1 && !passing.moved) { passing.moved = true; Object.assign(me, START[passing.to], { eyes: STANDING_EYES }); arrive(passing.to); }
     blink.material.opacity = clamp(t < 1 ? t : 2.2 - t, 0, 1); blink.visible = t < 2.2; if (t >= 2.2) passing = null; wake();
   }
-  rig.position.set(me.x, 0, me.z); rig.rotation.y = 0;
+  if (place === 'construct' && !seat) { const up = builder.floorAt(me.x, me.z); if (Math.abs(up - level) > 0.002) { level += (up - level) * 0.2; wake(60); } else level = up; } else level = 0; // up on the stage
+  rig.position.set(me.x, level, me.z); rig.rotation.y = 0;
   camera.position.set(0, me.eyes, 0); camera.rotation.set(me.pitch, me.yaw, 0);
-  if (passing) blink.position.set(me.x, me.eyes, me.z);
+  if (passing) blink.position.set(me.x, me.eyes + level, me.z);
   followVisitor(me.x, me.z);
   // Full speed while moving; otherwise about 30 pictures a second, enough for the television.
   if (now < awakeUntil || owed > 0 || now - drawn > 31) {
     owed--; drawn = now;
-    if (place === 'construct') { tv.update(now / 1000); updateShow(now / 1000, Math.min(0.1, (now - mirrorSeen) / 1000)); }
+    if (place === 'construct') { tv.update(now / 1000); updateShow(now / 1000, Math.min(0.1, (now - mirrorSeen) / 1000)); if (surroundings.update(Math.min(0.1, (now - mirrorSeen) / 1000), now / 1000)) lightTheRoom(); }
     updatePeople(now / 1000, camera.getWorldPosition(visitor));
     updateDressing(now / 1000, Math.min(0.1, (now - mirrorSeen) / 1000), visitor, me.yaw, me.pitch); mirrorSeen = now;
     renderer.render(scene, camera);
@@ -886,7 +896,7 @@ function welcome({ x, z, yaw = 0 }) { // once for each place
 function put({ x, z, yaw, eyes }) {
   if (yaw !== undefined) rig.rotation.y = yaw - head.yaw;
   const s = Math.sin(rig.rotation.y), c = Math.cos(rig.rotation.y);
-  rig.position.set(x - (c * head.x + s * head.z), eyes === undefined ? 0 : eyes - head.y, z - (c * head.z - s * head.x));
+  rig.position.set(x - (c * head.x + s * head.z), eyes === undefined ? (place === 'construct' ? builder.floorAt(x, z) : 0) : eyes - head.y, z - (c * head.z - s * head.x));
   rig.updateMatrixWorld(true);
   oddHeight = 0;
 }
@@ -900,6 +910,7 @@ function land() {
   if (!target || jump) return;
   if (target.board !== undefined) { board.press(target.board); return; }
   if (target.thing) { builder.choose(target.thing); return; }
+  if (target.flick) { builder.nextLight(); return; }
   if (target.read) { readManifesto(); return; }
   if (target.show) { card.visible = false; toggleShow(); return; }
   if (target.juke) { jukebox.press(target.uv, target.style); return; }
@@ -922,7 +933,7 @@ function aimArc(h) {
     if (target) { const end = p?.at ?? found.at; path.push(from.x, from.y, from.z, end.x, end.y, end.z); }
   }
   if (place === 'construct' && !builder.open && !cinema.active) { // so is a jukebox, whose buttons are small
-    const found = builder.look(straight(h), 5); if (found?.thing.does === 'jukebox') { target = { juke: true, style: found.thing.recipe.player, uv: builder.faceAt(found.thing, farRay) }; path.push(from.x, from.y, from.z, found.at.x, found.at.y, found.at.z); }
+    const found = builder.look(straight(h), 5); if (found?.thing.recipe.switch) { target = { flick: true }; path.push(from.x, from.y, from.z, found.at.x, found.at.y, found.at.z); } else if (found?.thing.does === 'jukebox') { target = { juke: true, style: found.thing.recipe.player, uv: builder.faceAt(found.thing, farRay) }; path.push(from.x, from.y, from.z, found.at.x, found.at.y, found.at.z); }
   }
   if (place === 'dressing') { const m = dressing.musicAt(straight(h)); if (m && m.far < 5) { target = { dressing: true, ...m }; path.push(from.x, from.y, from.z, m.at.x, m.at.y, m.at.z); } }
   // The big screen is further away than the curved beam can reach, so there the beam runs straight.
@@ -943,7 +954,8 @@ function aimArc(h) {
     path.push(at.x, at.y, at.z);
     if (place === 'dressing') { const d = dressing.touch(at); if (d) target = { dressing: true, ...d }; } else {
     for (const c of allSeats()) if (!builder.open && c !== seat && (c.box ?? BOX).containsPoint(local.copy(at).applyMatrix4(c.inverse))) target = { chair: c };
-    if (!target && builder.things.some((o) => !o.hung && !o.kit && o.space.containsPoint(at))) break; // a block is in the way
+    if (!target) { const deck = builder.decks.find((o) => o.space.containsPoint(at)); if (deck) { target = { floor: at.clone().setY(deck.space.max.y) }; break; } }
+    if (!target && builder.things.some((o) => (!o.hung || o.stands) && !o.kit && !o.recipe.walk && !o.recipe.deck && o.space.containsPoint(at))) break; // a block is in the way
     if (!target && tv.group.visible) {
       local.copy(at).applyMatrix4(tvInverse);
       target = sign.box.containsPoint(local) ? { read: true } : hasCinema() && ticket.box.containsPoint(local) ? { show: true } : tv.box.containsPoint(local) ? { tv: true } : null;
@@ -956,7 +968,7 @@ function aimArc(h) {
   dressing.hover(target?.dressing ? target : null);
   highlight(target?.chair ?? null);
   marker.visible = !!target?.floor;
-  if (target?.floor) marker.position.copy(target.floor).setY(0.004);
+  if (target?.floor) { marker.position.copy(target.floor); marker.position.y += 0.004; }
 }
 function dots() { // the dotted beam
   const n = path.length / 3;
@@ -1061,7 +1073,7 @@ function vrFrame(now, dt, frame) {
       else jumpTo(inFrontOf(seat), null);
     }
   }
-  if (place === 'construct') { tv.update(now / 1000); updateShow(now / 1000, dt); }
+  if (place === 'construct') { tv.update(now / 1000); updateShow(now / 1000, dt); if (surroundings.update(dt, now / 1000)) lightTheRoom(); }
   updatePeople(now / 1000, at);
   euler.setFromQuaternion(headTurn, 'YXZ'); updateDressing(now / 1000, dt, at, rig.rotation.y + euler.y, euler.x, trackedHands());
   tv.speaker.listen(at, quat.multiplyQuaternions(rig.quaternion, headTurn));

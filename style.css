@@ -50,3 +50,5 @@ body.building #panel { display: none; }
 #toolkit .warn { padding: 8px 10px; background: #fbeeda; border-radius: 6px; font-size: 13px; line-height: 1.35; color: #6b3a06; }
 #toolkit .tile.words { align-items: center; justify-content: center; min-height: 40px; font-size: 13px; }
 #toolkit .tile.words[aria-pressed="true"] { background: #5c1216; color: #fff; outline: none; }
+#toolkit .styles { width: 100%; min-height: 40px; padding: 0 10px; border: 1px solid #d8c9bd; border-radius: 6px; background: #fff; color: #5c1216; font: 600 14px system-ui, sans-serif; }
+#toolkit .tabs { gap: 4px; } #toolkit .tabs button { flex: 1 1 22%; min-height: 34px; padding: 0 5px; font-size: 12.5px; }

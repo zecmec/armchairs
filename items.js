@@ -3,9 +3,15 @@
 import * as THREE from './lib/three.module.js';
 import { Builder } from './chair.js';
 import { withShading } from './tv.js';
+import { SKINS } from './palette.js';
+import { forge, FORGED, copiesOf } from './forge.js';
 
-const PAINTS = ['cover', 'wood', 'brass', 'colour', 'glow'], SHAPES = ['box', 'cushion', 'cylinder', 'cone', 'ball', 'ring', 'ramp', 'wingback'], KINDS = ['seat', 'block', 'made', 'media'], DOES = ['picture', 'jukebox'];
+const PAINTS = ['cover', 'wood', 'brass', 'colour', 'glow'], SHAPES = [...FORGED, 'wingback'], KINDS = ['seat', 'block', 'made', 'media', 'part', 'table', 'bar', 'stage', 'light', 'deco'], DOES = ['picture', 'jukebox'], HANGS = ['wall', 'floor', 'ceiling'];
+const OLD = ['box', 'cushion', 'cylinder', 'cone', 'ball', 'ring', 'ramp', 'wingback'];
 export const MOST_PARTS = 48;
+const MOST_FINE = 90, MOST_COPIES = 700, isFine = (paint) => paint === 'clear' || Object.hasOwn(SKINS, paint);
+// Which times and places the toolkit knows. An item may belong to several.
+export const STYLES = { newyork: 'Deco New York', london: 'Deco London', paris: 'Belle Époque Paris', spain: '18th-century Spain', italy: 'Renaissance Italy', georgian: 'Georgian England', moorish: 'Moorish Granada', japan: 'Edo Japan' };
 const num = (v, a, b, or) => { const n = v === undefined ? or : Number(v); if (!Number.isFinite(n)) throw new Error('a number is missing or wrong'); return Math.min(b, Math.max(a, n)); };
 const text = (v, most, or) => (typeof v === 'string' && v.trim() ? v.trim().replace(/[<>]/g, '').slice(0, most) : or);
 const colour = (v) => (/^#[0-9a-f]{6}$/i.test(v) ? v : '#ffffff');
@@ -17,13 +23,28 @@ export function checkItem(r) { // returns a clean copy with only the things we u
     return { id: r.id, name: text(r.name, 40, 'Something'), kind: 'media', maker: text(r.maker, 40, 'Unknown'), does: 'jukebox', hang: false, player: r.player, parts: [] };
   }
   if (!KINDS.includes(r.kind)) throw new Error(`${r.id}: unknown kind`);
-  if (!Array.isArray(r.parts) || !r.parts.length || r.parts.length > MOST_PARTS) throw new Error(`${r.id}: needs 1 to ${MOST_PARTS} parts`);
+  const fine = Array.isArray(r.parts) && r.parts.some((p) => isFine(p.paint)), most = fine ? MOST_FINE : MOST_PARTS; let copies = 0;
+  if (!Array.isArray(r.parts) || !r.parts.length || r.parts.length > most) throw new Error(`${r.id}: needs 1 to ${most} parts`);
   const out = { id: r.id, name: text(r.name, 40, 'Something'), kind: r.kind, maker: text(r.maker, 40, 'Unknown'), parts: r.parts.map((p) => {
     if (!SHAPES.includes(p.shape)) throw new Error(`${r.id}: unknown shape`);
     if (p.shape === 'wingback') return { shape: 'wingback' };
     const three = (a, lo, hi, or) => [0, 1, 2].map((i) => num(a?.[i], lo, hi, or));
-    return { shape: p.shape, size: three(p.size, 0.004, 6), at: three(p.at, -6, 6, 0), turn: three(p.turn, -360, 360, 0), paint: PAINTS.includes(p.paint) ? p.paint : 'colour', colour: colour(p.colour), round: num(p.round, 0, 0.2, 0) };
+    const flat = (l, least) => { if (!Array.isArray(l) || l.length < least || l.length > 80) throw new Error(`${r.id}: an outline is missing or too long`); return l.map((q) => [num(q?.[0], -6, 6), num(q?.[1], -6, 6)]); };
+    const paint = PAINTS.includes(p.paint) || isFine(p.paint) ? p.paint : 'colour', part = { shape: p.shape, size: three(p.size, 0.001, 6, OLD.includes(p.shape) ? undefined : 1), at: three(p.at, -6, 6, 0), turn: three(p.turn, -360, 360, 0), paint, colour: colour(p.colour), round: num(p.round, 0, 0.2, 0) };
+    if (p.shape === 'lathe') Object.assign(part, { line: flat(p.line, 2).map(([a, b]) => [Math.max(0, a), b]), squash: num(p.squash, 0.1, 10, 1), arc: num(p.arc, 5, 360, 360) });
+    if (p.shape === 'plate') Object.assign(part, { line: flat(p.line, 3), holes: (Array.isArray(p.holes) ? p.holes : []).slice(0, 12).map((h) => flat(h, 3)), bend: num(p.bend, -2, 2, 0) });
+    if (p.shape === 'tube') { if (!Array.isArray(p.path) || p.path.length < 2 || p.path.length > 60) throw new Error(`${r.id}: a path is missing or too long`); Object.assign(part, { path: p.path.map((q) => three(q, -6, 6, 0)), thick: num(p.thick, 0.001, 0.5, 0.01), smooth: p.smooth === true, closed: p.closed === true }); if (p.taper !== undefined) part.taper = num(p.taper, 0.0005, 0.5); }
+    if (p.shape === 'drape') Object.assign(part, { folds: Math.round(num(p.folds, 1, 24, 8)), gather: num(p.gather, 0, 0.8, 0), swag: num(p.swag, 0, 2, 0) });
+    if (p.shape === 'leaf') part.arch = num(p.arch, 1, 170, 60);
+    if (p.fit === true) part.fit = true; if (p.mirror === true) part.mirror = true; if (p.spin !== undefined) part.spin = Math.round(num(p.spin, 1, 48)); if (p.row) part.row = [Math.round(num(p.row[0], 1, 60)), ...[1, 2, 3].map((i) => num(p.row[i], -4, 4, 0))];
+    copies += (part.spin ?? 1) * (part.row?.[0] ?? 1); if (copies > MOST_COPIES) throw new Error(`${r.id}: too many pieces`); return part;
   }) };
+  out.styles = (Array.isArray(r.styles) ? r.styles : []).filter((s) => Object.hasOwn(STYLES, s)); out.fine = fine; out.group = text(r.group, 24, '');
+  out.families = [...new Set(out.parts.map((p) => SKINS[p.paint]?.family).filter((f) => f && f !== 'other'))]; if (out.parts.some((p) => p.paint === 'neon')) out.families = []; // a neon sign has no finish to choose
+  if (typeof r.look === 'string' && /^[a-z-]{1,24}$/.test(r.look)) out.look = r.look;
+  if (HANGS.includes(r.hangs)) { out.hang = r.kind !== 'media' || r.hangs !== 'ceiling'; out.hangs = r.hangs; }
+  if (r.walk === true) out.walk = true; if (r.deck === true) out.deck = true; if (r.switch === true) out.switch = true;
+  if (Array.isArray(r.light)) out.light = [num(r.light[0], -4, 4, 1), num(r.light[1], 0, 3, 1)];
   if (r.kind === 'media') { // things that show or play your own files; `screen` is where, and hanging things have their middle at 0 and their back at z = 0
     if (!DOES.includes(r.does)) throw new Error(`${r.id}: unknown use`);
     out.does = r.does; out.hang = r.hang === true; out.screen = { size: [num(r.screen?.size?.[0], 0.05, 4), num(r.screen?.size?.[1], 0.05, 3)], at: [0, 1, 2].map((i) => num(r.screen?.at?.[i], -3, 3, 0)) };
@@ -38,9 +59,11 @@ const circle = (n, from, to, f) => Array.from({ length: n + 1 }, (_, i) => f(fro
 
 // One finished shape per paint, with nothing for the paints that are not used.
 export function itemShapes(recipe) {
-  const B = new Builder(PAINTS.length, 3), tint = new THREE.Color(), tints = [];
-  recipe.parts.forEach((p, i) => {
-    if (p.shape === 'wingback') return;
+  const plain = (p) => PAINTS.includes(p.paint) && !(recipe.fine && p.paint === 'brass'); // brass belongs to both sets of materials
+  const old = recipe.parts.filter(plain), B = new Builder(PAINTS.length, recipe.fine ? 2 : 3), tint = new THREE.Color(), tints = [];
+  const every = old.flatMap((p) => (p.row || p.spin || p.mirror ? copiesOf(p).map((m) => { const at = new THREE.Vector3(...p.at).applyMatrix4(m), over = m.determinant() < 0, r = new THREE.Quaternion().setFromRotationMatrix(over ? new THREE.Matrix4().makeScale(-1, 1, 1).multiply(m) : m).multiply(turnOf(p.turn)); if (over) r.set(r.x, -r.y, -r.z, r.w); const e = new THREE.Euler().setFromQuaternion(r, 'YXZ'); return { ...p, at: at.toArray(), turn: [e.x, e.y, e.z].map((a) => a / RAD) }; }) : [p]));
+  every.forEach((p, i) => {
+    if (p.shape === 'wingback' || (!OLD.includes(p.shape) && p.shape !== 'lathe')) return;
     const k = PAINTS.indexOf(p.paint), [w, h, d] = p.size, q = turnOf(p.turn), at = new THREE.Vector3(...p.at), first = B.groups[k].pos.length / 3;
     const place = (v) => v.applyQuaternion(q).add(at), least = Math.min(w, h, d);
     if (p.shape === 'box' || p.shape === 'ramp' || p.shape === 'cushion') {
@@ -52,16 +75,17 @@ export function itemShapes(recipe) {
       }, k);
     } else {
       const e = Math.min(p.round || 0.006, h * 0.45, w * 0.2), R = 0.5 - e / Math.max(w, d);
-      const line = p.shape === 'ball' ? circle(14, -Math.PI / 2, Math.PI / 2, (a) => [Math.cos(a) / 2, Math.sin(a) * h / 2])
+      const line = p.shape === 'lathe' ? p.line : p.shape === 'ball' ? circle(14, -Math.PI / 2, Math.PI / 2, (a) => [Math.cos(a) / 2, Math.sin(a) * h / 2])
         : p.shape === 'cone' ? [[0, -h / 2], [R, -h / 2], [0.5, -h / 2 + e], [0.012, h / 2 - 0.002], [0, h / 2]]
         : p.shape === 'ring' ? circle(12, 0, Math.PI * 2, (a) => [0.5 - h / 2 / w + Math.cos(a) * h / 2 / w, Math.sin(a) * h / 2])
         : [[0, -h / 2], [R, -h / 2], ...(e > 0.02 ? [[0.5 - (0.5 - R) * 0.3, -h / 2 + e * 0.3]] : []), [0.5, -h / 2 + e], [0.5, h / 2 - e], ...(e > 0.02 ? [[0.5 - (0.5 - R) * 0.3, h / 2 - e * 0.3]] : []), [R, h / 2], [0, h / 2]];
-      B.turned(k, 1, line, p.shape === 'ball' || p.shape === 'ring' ? 28 : 24, (v) => { v.x *= w; v.z *= d; return place(v); });
+      B.turned(k, 1, line, p.shape === 'ball' || p.shape === 'ring' ? 28 : 24, (v) => { v.x *= w; v.z *= d * (p.squash ?? 1); return place(v); });
     }
     tint.set(p.colour); for (let j = first; j < B.groups[k].pos.length / 3; j++) (tints[k] ??= []).push(tint.r, tint.g, tint.b);
   });
-  return B.finish().map((g, k) => {
-    if (!g.index.count) return null;
+  const fine = recipe.parts.filter((p) => !plain(p)), solid = fine.filter((p) => p.paint !== 'clear'), clear = fine.filter((p) => p.paint === 'clear');
+  return [...B.finish(), ...[solid, clear].map((l) => (l.length ? forge(l, turnOf, recipe.hang) : null))].map((g, k) => {
+    if (!g || k >= PAINTS.length) return g; if (!g.index.count) return null;
     if (tints[k]) g.setAttribute('color', new THREE.Float32BufferAttribute(tints[k], 3));
     // undersides and low places get a little less light
     const P = g.attributes.position, N = g.attributes.normal, dim = Float32Array.from({ length: P.count }, (_, i) => (recipe.hang ? 0.9 : Math.min(1, 0.62 + 0.38 * Math.min(1, P.getY(i) / 0.35))) * (0.8 + 0.2 * Math.max(-1, N.getY(i))));
@@ -83,8 +107,14 @@ export function lighter(geo, cell) {
   out.setIndex(next); return out;
 }
 
-export async function loadCatalogue() {
-  const r = await fetch('catalogue.json'); if (!r.ok) throw new Error('catalogue'); const list = (await r.json()).items, good = [];
-  for (const i of list) try { good.push(checkItem(i)); } catch (e) { console.warn('Left out of the toolkit:', e.message); }
-  return good;
+// The same blocks, for wearing any finish: a shape with every corner told where it lies on the picture.
+export const blockShape = (recipe) => forge(recipe.parts.filter((p) => p.paint === 'colour').map((p) => ({ ...p, paint: 'white', round: p.round || 0.006 })), turnOf, false);
+
+export async function loadCatalogue() { // items, and ready-made groups of them
+  const files = await Promise.all(['catalogue.json', 'styles.json'].map(async (f) => { const r = await fetch(f); if (!r.ok) throw new Error('catalogue'); return r.json(); })), good = [], sets = [];
+  for (const f of files) {
+    for (const i of f.items ?? []) try { good.push(checkItem(i)); } catch (e) { console.warn('Left out of the toolkit:', e.message); }
+    for (const s of f.sets ?? []) if (typeof s.id === 'string' && Array.isArray(s.things)) sets.push({ id: s.id, name: text(s.name, 40, 'Group'), styles: (s.styles ?? []).filter((k) => Object.hasOwn(STYLES, k)), things: s.things.slice(0, 24).map((t) => ({ item: String(t.item), x: num(t.x, -5, 5, 0), y: num(t.y, 0, 4, 0), z: num(t.z, -5, 5, 0), turn: num(t.turn, -360, 360, 0) * RAD, look: text(t.look, 24, ''), finish: text(t.finish, 120, '') })) });
+  }
+  return { items: good, sets };
 }
