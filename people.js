@@ -3,12 +3,12 @@
 import * as THREE from './lib/three.module.js';
 
 export const CHARACTERS = [
-  { id: 'quill', name: 'Quill', lap: 0.125, knees: 0.15, feet: 0.13 },
-  { id: 'sable', name: 'Sable', lap: 0.075, knees: 0.075, feet: 0.07 },
+  { id: 'quill', name: 'Quill', moves: 'm', crosses: true },
+  { id: 'sable', name: 'Sable', moves: 'f', crosses: false },
 ];
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-const q1 = new THREE.Quaternion(), q2 = new THREE.Quaternion(), m1 = new THREE.Matrix4();
+const q1 = new THREE.Quaternion(), m1 = new THREE.Matrix4();
 
 function picture(url, colour) {
   return new Promise((done, fail) => new THREE.TextureLoader().load(url, (t) => {
@@ -33,9 +33,19 @@ const settle = (material, shine = 1) => {
   return material;
 };
 
+const library = new Map(); // recorded movements, shared by everyone who uses them
+function movesFor(kind, version) {
+  if (!library.has(kind)) library.set(kind, fetch(`people/moves-${kind}.bin?v=${version}`).then((r) => { if (!r.ok) throw new Error('Movements missing'); return r.arrayBuffer(); }).then((buf) => {
+    const view = new DataView(buf), n = view.getUint32(0, true);
+    return { view, at: 4 + n, ...JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n))) };
+  }).catch((e) => { library.delete(kind); throw e; }));
+  return library.get(kind);
+}
+
 export async function makePerson(who, version) {
   const at = (f) => `people/${who.id}/${f}?v=${version}`;
-  const [file, body, bodyBumps, head, headBumps, hair, hairShape] = await Promise.all([
+  const [moves, file, body, bodyBumps, head, headBumps, hair, hairShape] = await Promise.all([
+    movesFor(who.moves, version),
     fetch(at('body.bin')).then((r) => { if (!r.ok) throw new Error('Character file missing'); return r.arrayBuffer(); }),
     picture(at('body.jpg'), true), picture(at('body-bumps.jpg')), picture(at('head.jpg'), true), picture(at('head-bumps.jpg')), picture(at('hair.jpg'), true), picture(at('hair-shape.jpg'))]);
   const size = new DataView(file).getUint32(0, true), info = JSON.parse(new TextDecoder().decode(new Uint8Array(file, 4, size)));
@@ -67,64 +77,141 @@ export async function makePerson(who, version) {
   mesh.updateMatrixWorld(true); mesh.bind(new THREE.Skeleton(bones, rest.map((m) => m.clone().invert())), new THREE.Matrix4());
   const group = new THREE.Group(); group.add(mesh);
 
-  // ---- Sitting down. Everything here is in the chair's space, before the group is moved.
-  const where = (b) => b.getWorldPosition(V()), facing = (b) => b.getWorldQuaternion(new THREE.Quaternion());
-  const setFacing = (b, q) => { b.quaternion.copy(facing(b.parent).invert().multiply(q)); b.updateMatrixWorld(true); };
-  const turn = (b, by) => setFacing(b, by.clone().multiply(facing(b)));
-  const point = (b, child, to) => turn(b, q1.setFromUnitVectors(where(child).sub(where(b)).normalize(), to.clone().sub(where(b)).normalize()));
-  const reach = (a, b, c, to, pole) => { // shoulder-elbow-hand, or hip-knee-foot
-    const A = where(a), l1 = A.distanceTo(where(b)), l2 = where(b).distanceTo(where(c)), d = to.clone().sub(A), D = clamp(d.length(), 0.05, (l1 + l2) * 0.999); d.normalize();
-    const along = (l1 * l1 - l2 * l2 + D * D) / (2 * D), out = Math.sqrt(Math.max(0, l1 * l1 - along * along));
-    const side = pole.clone().addScaledVector(d, -pole.dot(d)).normalize();
-    point(a, b, A.clone().addScaledVector(d, along).addScaledVector(side, out)); point(b, c, to);
+  // ---- Sitting. Recorded movements of real people (also from Rocketbox) play one after another;
+  // each starts and ends in the same pose, so they join up without a jump.
+  const clips = moves.clips, joints = moves.bones.map((n) => B[n]), stride = 12 + joints.length * 8;
+  const qa = new THREE.Quaternion(), qb = new THREE.Quaternion();
+  const sample = (clip, time) => { // a smooth curve through the recorded poses, not straight lines between them
+    const f = clamp(time * 10, 0, clip.f - 1), i = Math.floor(f), k = f - i, d = moves.view, r = B.Root.position;
+    const o = [-1, 0, 1, 2].map((s) => moves.at + clip.o + clamp(i + s, 0, clip.f - 1) * stride), k2 = k * k, k3 = k2 * k;
+    const w = [(-k3 + 2 * k2 - k) / 2, (3 * k3 - 5 * k2 + 2) / 2, (-3 * k3 + 4 * k2 + k) / 2, (k3 - k2) / 2];
+    const mix = (at, get) => w[0] * d[get](o[0] + at, true) + w[1] * d[get](o[1] + at, true) + w[2] * d[get](o[2] + at, true) + w[3] * d[get](o[3] + at, true);
+    r.set(mix(0, 'getFloat32'), mix(4, 'getFloat32'), mix(8, 'getFloat32'));
+    for (let j = 0, p = 12; j < joints.length; j++, p += 8) joints[j].quaternion.set(mix(p, 'getInt16'), mix(p + 2, 'getInt16'), mix(p + 4, 'getInt16'), mix(p + 6, 'getInt16')).normalize();
   };
-  const X = V(1), tilt = (b, a) => turn(b, new THREE.Quaternion().setFromAxisAngle(X, a));
-  const flat = {}; for (const s of ['L', 'R']) for (const n of ['Foot', 'Toe0']) flat[s + n] = facing(B[`${s} ${n}`]);
-  const hips = B.Pelvis, root = info.bones.findIndex((b) => b.p < 0);
-  tilt(bones[root], -0.31);
-  const from = where(hips); bones[root].position.add(V(0, 0.553, 0.02).sub(from)); mesh.updateMatrixWorld(true);
-  tilt(B.Spine, 0.05); tilt(B.Spine1, 0.07); tilt(B.Neck, 0.12); tilt(B.Head, 0.06);
-  for (const s of ['L', 'R']) {
-    const k = s === 'L' ? 1 : -1, foot = B[`${s} Foot`], hand = B[`${s} Hand`], ankle = rest[bones.indexOf(foot)].elements[13];
-    reach(B[`${s} Thigh`], B[`${s} Calf`], foot, V(k * who.feet, ankle + 0.004, 0.45), V(k * (who.knees - who.feet) * 1.2, 1, 0.8));
-    setFacing(foot, new THREE.Quaternion().setFromAxisAngle(V(0, 1), k * 0.1).multiply(flat[s + 'Foot'])); setFacing(B[`${s} Toe0`], new THREE.Quaternion().setFromAxisAngle(V(0, 1), k * 0.1).multiply(flat[s + 'Toe0']));
-    reach(B[`${s} UpperArm`], B[`${s} Forearm`], hand, V(k * who.lap, 0.655, 0.2), V(k * 0.9, -0.5, -0.6));
-    // Palm down on the thigh. The forearm takes half of the twist, as a real one does.
-    const basis = (f, across) => { f.normalize(); const n = f.clone().cross(across).normalize(); return new THREE.Quaternion().setFromRotationMatrix(m1.makeBasis(f, n, f.clone().cross(n))); };
-    const now = basis(where(B[`${s} Finger2`]).sub(where(hand)), where(B[`${s} Finger1`]).sub(where(B[`${s} Finger4`])));
-    const want = basis(V(-k * 0.12, -0.2, 1), V(-k, -0.12 , 0));
-    const change = want.multiply(now.invert()), goal = change.clone().multiply(facing(hand));
-    const axis = where(hand).sub(where(B[`${s} Forearm`])).normalize(), t = V(change.x, change.y, change.z).dot(axis);
-    let twist = 2 * Math.atan2(t, change.w); if (twist > Math.PI) twist -= 2 * Math.PI; if (twist < -Math.PI) twist += 2 * Math.PI;
-    turn(B[`${s} Forearm`], new THREE.Quaternion().setFromAxisAngle(axis, twist * 0.55)); setFacing(hand, goal);
+  const tmp = V(), face = new THREE.Quaternion(), UP = V(0, 1), X = V(1);
+  const where = (b) => new THREE.Vector3().setFromMatrixPosition(b.matrixWorld), facing = (b) => new THREE.Quaternion().setFromRotationMatrix(b.matrixWorld);
+  const setFacing = (b, q) => { b.quaternion.copy(facing(b.parent).invert().multiply(q)); b.updateMatrixWorld(true); };
+  const turn = (b, by) => setFacing(b, by.multiply(facing(b)));
+  const spin = (axis, a) => new THREE.Quaternion().setFromAxisAngle(tmp.copy(axis).applyQuaternion(face), a); // turns about the chair's own directions
+  const inChair = (x, y, z) => V(x, y, z).applyMatrix4(group.matrixWorld), ease = (t) => t * t * (3 - 2 * t);
+  // Elbows and knees are hinges: they only fold one way and never quite lock straight.
+  // a, b, c: shoulder, elbow, hand (or hip, knee, foot). toward: where the elbow or knee should point.
+  const bend = new THREE.Euler();
+  const limb = (a, b, c, to, toward) => {
+    const A = where(a), l1 = A.distanceTo(where(b)), l2 = where(b).distanceTo(where(c)), D = to.distanceTo(A);
+    const fold = clamp(Math.acos(clamp((D * D - l1 * l1 - l2 * l2) / (2 * l1 * l2), -1, 1)), 0.3, 2.5);
+    bend.setFromQuaternion(b.quaternion, 'ZYX'); bend.z = fold * Math.sign(bend.z || -1); bend.y = 0; b.quaternion.setFromEuler(bend); a.updateMatrixWorld(true);
+    const d = to.clone().sub(A).normalize(); turn(a, new THREE.Quaternion().setFromUnitVectors(where(c).sub(A).normalize(), d));
+    const now = where(b).sub(A), want = toward.clone().sub(A); now.addScaledVector(d, -now.dot(d)).normalize(); want.addScaledVector(d, -want.dot(d)).normalize();
+    turn(a, new THREE.Quaternion().setFromAxisAngle(d, Math.atan2(tmp.crossVectors(now, want).dot(d), now.dot(want))));
+  };
+  const flat = {}, front = V(0, 0, 1).applyQuaternion(new THREE.Quaternion().setFromRotationMatrix(rest[bones.indexOf(B.Head)]).invert());
+  for (const s of ['L', 'R']) flat[s] = new THREE.Quaternion().setFromRotationMatrix(rest[bones.indexOf(B[`${s} Foot`])]);
+
+  // Points spread over the front of the thighs (or skirt), used to keep hands on top of the lap
+  const lap = [];
+  {
+    const g = mesh.geometry, at = g.attributes.position, nm = g.attributes.normal, si = g.attributes.skinIndex, sw = g.attributes.skinWeight, used = new Set();
+    const legBone = bones.map((b) => /Thigh/.test(Object.keys(B).find((n) => B[n] === b) ?? '')), hip = rest[bones.indexOf(B['L Thigh'])].elements[13], knee = rest[bones.indexOf(B['L Calf'])].elements[13];
+    for (let i = 0; i < at.count; i++) {
+      let w = 0; for (let k = 0; k < 4; k++) if (legBone[si.getComponent(i, k)]) w += sw.getComponent(i, k);
+      if (w < 0.55 || nm.getZ(i) < 0.1 || at.getY(i) > hip + 0.02 || at.getY(i) < knee - 0.04) continue;
+      const cell = `${Math.round(at.getX(i) / 0.025)},${Math.round(at.getY(i) / 0.035)}`; if (!used.has(cell)) { used.add(cell); lap.push({ i, p: V() }); }
+    }
   }
+  const handPoints = ['L', 'R'].map((s) => ({ s, lift: 0, points: [['Hand', 0.022], ...[1, 2, 3, 4].flatMap((f) => [[`Finger${f}`, 0.017], [`Finger${f}1`, 0.013], [`Finger${f}2`, 0.011]]), ['Finger0', 0.016], ['Finger01', 0.013], ['Finger02', 0.012]].filter(([n]) => B[`${s} ${n}`]).map(([n, r]) => ({ b: B[`${s} ${n}`], r })) }));
+  const handsOnLap = (dt) => {
+    mesh.skeleton.update(); let any = false;
+    for (const h of handPoints) { const y = tmp.setFromMatrixPosition(h.points[0].b.matrixWorld).y; h.near = y < 0.95 && y > 0.4; any ||= h.near; }
+    if (any) for (const l of lap) { mesh.getVertexPosition(l.i, l.p); l.p.applyMatrix4(mesh.matrixWorld); }
+    for (const h of handPoints) {
+      let need = 0;
+      if (h.near) for (const { b, r } of h.points) {
+        const e = b.matrixWorld.elements; let top = -1;
+        for (const { p } of lap) { const dx = p.x - e[12], dz = p.z - e[14], y = p.y - 24 * (dx * dx + dz * dz); if (y > top) top = y; }
+        need = Math.max(need, top + r - e[13]);
+      }
+      need = Math.min(need, 0.24); h.lift += (need - h.lift) * (dt ? 1 - Math.exp(-dt / (need > h.lift ? 0.05 : 0.22)) : 1);
+      if (h.lift < 0.001) continue;
+      const hand = B[`${h.s} Hand`], q = facing(hand), elbow = where(B[`${h.s} Forearm`]); limb(B[`${h.s} UpperArm`], B[`${h.s} Forearm`], hand, where(hand).add(V(0, h.lift, 0)), elbow); setFacing(hand, q);
+    }
+  };
+  // Cross one leg over the other. c runs from 0 (as recorded) to 1 (crossed).
+  const cross = (s, c) => {
+    if (c <= 0) return;
+    const k = s === 'L' ? 1 : -1, o = s === 'L' ? 'R' : 'L', e = ease(c), up = Math.sin(Math.PI * c), m = ease(Math.min(1, c * 2.2));
+    const other = B[`${o} Foot`], q = facing(other), kneeO = where(B[`${o} Calf`]);
+    limb(B[`${o} Thigh`], B[`${o} Calf`], other, where(other).lerp(inChair(-k * 0.085, 0.097, 0.4), m), kneeO.lerp(inChair(-k * 0.09, 0.52, 0.42), m));
+    setFacing(other, q.slerp(face.clone().multiply(new THREE.Quaternion().setFromAxisAngle(UP, -k * 0.12)).multiply(flat[o]), m));
+    const foot = B[`${s} Foot`], fq = facing(foot), knee = where(B[`${s} Calf`]), ankle = where(foot);
+    knee.lerp(inChair(-k * 0.035, 0.66, 0.36), e); knee.y += up * 0.05; ankle.lerp(inChair(-k * 0.19, 0.31, 0.53), e); ankle.y += up * 0.07; ankle.add(tmp.set(0, 0, up * 0.08).applyQuaternion(face));
+    limb(B[`${s} Thigh`], B[`${s} Calf`], foot, ankle, knee);
+    const hang = face.clone().multiply(new THREE.Quaternion().setFromAxisAngle(UP, -k * 0.3)).multiply(new THREE.Quaternion().setFromAxisAngle(X, 0.38)).multiply(flat[s]);
+    setFacing(foot, fq.slerp(hang, e));
+  };
+
+  // What to do next: mostly sit calmly, now and then fidget. Yawns and coughs are rare.
+  const calm = clips.filter((c) => /breathe|relaxed|neutral|waiting/.test(c.n)), fidgets = clips.filter((c) => !calm.includes(c)), any = (list) => list[Math.floor(Math.random() * list.length)];
+  let clip = clips.find((c) => /breathe/.test(c.n)), time = 0, before = null, fidgeted = false, rare = -120;
+  const next = (now) => {
+    before = clip; let pick;
+    do {
+      pick = !fidgeted && Math.random() < 0.4 ? any(fidgets) : any(calm);
+      if (/yawn|cough/.test(pick.n) && (now < rare || Math.random() < 0.6)) pick = before;
+    } while (pick === before);
+    if (/yawn|cough/.test(pick.n)) rare = now + 240;
+    fidgeted = fidgets.includes(pick); clip = pick; time = 0;
+  };
+  const legs = { side: 'R', c: 0, goal: 0, until: 0 };
 
   // ---- Living details
-  const start = new Map(); for (const n of ['Neck', 'Head', 'Spine1', 'Spine2', 'LEye', 'REye']) start.set(n, { q: B[n].quaternion.clone(), up: V(0, 1).applyQuaternion(facing(B[n]).invert()), side: X.clone().applyQuaternion(facing(B[n]).invert()) });
-  const pose = (n, yaw, pitch) => { const s = start.get(n); B[n].quaternion.copy(s.q).multiply(q1.setFromAxisAngle(s.up, yaw)).multiply(q2.setFromAxisAngle(s.side, pitch)); };
+  const eyeRest = ['LEye', 'REye'].map((n) => { const inv = new THREE.Quaternion().setFromRotationMatrix(rest[bones.indexOf(B[n])]).invert(); return { b: B[n], q: B[n].quaternion.clone(), up: UP.clone().applyQuaternion(inv), side: X.clone().applyQuaternion(inv) }; });
   const lids = ['L', 'R'].map((s) => ({ top: B[`${s}EyeBlinkTop`], open: B[`${s}EyeBlinkTop`].position.clone(), shut: B[`${s}EyeBlinkTop`].position.clone().lerp(B[`${s}EyeBlinkBottom`].position, 0.62) }));
-  const look = V(), eyes = where(B.LEye).add(where(B.REye)).multiplyScalar(0.5), gaze = { yaw: 0, pitch: 0 };
-  let last = 0, blink = 1, glance = { yaw: 0, pitch: 0, next: 0 };
+  const look = V(), ahead = V(), gaze = { yaw: 0, pitch: 0, fy: 0, fp: 0, ty: 0, tp: 0, start: 0, takes: 0 }, attention = { goal: 1, next: 6 };
+  let last = null, blink = 1, glance = { yaw: 0, pitch: 0, next: 0 };
   return {
-    group, bones: B,
+    group, bones: B, legs,
+    get doing() { return clip.n; },
+    play(name) { clip = clips.find((c) => c.n.endsWith(name)); time = 0; },
+    arrive() { last = null; },
     update(now, visitor, still) {
+      if (last === null) { last = now; legs.c = legs.goal = 0; legs.until = now + 9 + Math.random() * 14; clip = clips.find((c) => /breathe/.test(c.n)); time = 0; fidgeted = false; }
       const dt = clamp(now - last, 0, 0.1); last = now;
-      look.copy(visitor); group.worldToLocal(look).sub(eyes);
-      let yaw = Math.atan2(look.x, look.z), pitch = -Math.atan2(look.y, Math.hypot(look.x, look.z));
-      if (Math.abs(yaw) > 1.7) yaw = pitch = 0; // behind: face forward again
-      if (now > glance.next) glance = Math.random() < 0.3 ? { yaw: (Math.random() - 0.5) * 0.35, pitch: Math.random() * 0.12, next: now + 0.5 + Math.random() } : { yaw: 0, pitch: 0, next: now + 2 + Math.random() * 4 };
-      if (still) glance.yaw = glance.pitch = 0;
-      yaw = clamp(yaw, -1.05, 1.05); pitch = clamp(pitch, -0.4, 0.5);
-      const e = 1 - Math.exp(-dt * 2.6), sway = still ? 0 : 1;
-      gaze.yaw += (yaw * 0.8 - gaze.yaw) * e; gaze.pitch += (pitch * 0.7 - gaze.pitch) * e;
-      const breath = sway * Math.sin(now * 1.45);
-      pose('Spine1', gaze.yaw * 0.06, -0.006 * breath); pose('Spine2', gaze.yaw * 0.08, -0.009 * breath);
-      pose('Neck', gaze.yaw * 0.36, gaze.pitch * 0.4 + 0.006 * breath + sway * 0.012 * Math.sin(now * 0.37));
-      pose('Head', gaze.yaw * 0.5 + sway * 0.02 * Math.sin(now * 0.51), gaze.pitch * 0.6 + 0.009 * breath);
-      for (const n of ['LEye', 'REye']) pose(n, clamp(yaw - gaze.yaw + glance.yaw, -0.42, 0.42), clamp(pitch - gaze.pitch + glance.pitch, -0.25, 0.25));
+      if (!still) { time += dt; if (time * 10 >= clip.f - 1) next(now); } else time = 0;
+      group.updateMatrixWorld(); face.setFromRotationMatrix(group.matrixWorld);
+      sample(clip, time);
+      mesh.updateMatrixWorld(true);
+      if (who.crosses && !still) {
+        if (now > legs.until && legs.c === legs.goal) {
+          if (!legs.goal && /breathe|neutral|waiting/.test(clip.n)) { legs.side = Math.random() < 0.6 ? 'R' : 'L'; legs.goal = 1; legs.until = now + 25 + Math.random() * 40; }
+          else if (legs.goal) { legs.goal = 0; legs.until = now + 20 + Math.random() * 35; }
+        }
+        legs.c = legs.goal > legs.c ? Math.min(1, legs.c + dt / 1.7) : Math.max(0, legs.c - dt / 1.5);
+        cross(legs.side, legs.c);
+      }
+      handsOnLap(still ? 0 : dt);
+
+      // Eye contact for a while, then a natural look elsewhere. Never while a hand is at the face.
+      if (now > attention.next) { attention.goal = attention.goal ? 0 : 1; attention.next = now + (attention.goal ? 6 + Math.random() * 9 : 2 + Math.random() * 4); }
+      const busy = /touch|scratch|thoughtful|yawn|cough|dust|nail|roll|look/.test(clip.n) && time > 0.3 && time * 10 < clip.f - 8;
+      look.copy(visitor).sub(where(B.LEye).add(where(B.REye)).multiplyScalar(0.5)).applyQuaternion(q1.copy(face).invert());
+      let yaw = Math.atan2(look.x, look.z), pitch = -Math.atan2(look.y, Math.hypot(look.x, look.z)); const behind = Math.abs(yaw) > 1.8;
+      yaw = clamp(yaw, -1.1, 1.1); pitch = clamp(pitch, -0.45, 0.5);
+      const on = behind ? 0 : attention.goal && !busy ? 1 : 0, aim = still || !on ? 0 : 1;
+      const ty = aim ? yaw * 0.7 : 0, tp = aim ? pitch * 0.55 : 0;
+      if (Math.abs(ty - gaze.ty) + Math.abs(tp - gaze.tp) > 0.14 && now > gaze.start + gaze.takes) { gaze.fy = gaze.yaw; gaze.fp = gaze.pitch; gaze.ty = ty; gaze.tp = tp; gaze.start = now; gaze.takes = 0.55 + 0.6 * Math.abs(ty - gaze.fy); }
+      const g = ease(clamp((now - gaze.start) / gaze.takes, 0, 1)); gaze.yaw = gaze.fy + (gaze.ty - gaze.fy) * g; gaze.pitch = gaze.fp + (gaze.tp - gaze.fp) * g;
+      for (const [b, k] of [[B.Neck, 0.4], [B.Head, 0.6]]) turn(b, spin(UP, gaze.yaw * k).multiply(spin(X, gaze.pitch * k)));
+      ahead.copy(front).applyQuaternion(facing(B.Head)).applyQuaternion(q1.copy(face).invert());
+      const headYaw = Math.atan2(ahead.x, ahead.z), headPitch = -Math.asin(clamp(ahead.y, -1, 1));
+      if (now > glance.next) glance = Math.random() < 0.35 ? { yaw: (Math.random() - 0.5) * 0.4, pitch: Math.random() * 0.14, next: now + 0.4 + Math.random() } : { yaw: 0, pitch: 0, next: now + 1.5 + Math.random() * 3.5 };
+      const off = still ? 0 : 1, ey = clamp((yaw - headYaw) * on + glance.yaw * off, -0.42, 0.42), ep = clamp((pitch - headPitch) * on + glance.pitch * off, -0.25, 0.25);
+      for (const i of eyeRest) { i.b.quaternion.copy(i.q).multiply(qa.setFromAxisAngle(i.up, ey)).multiply(qb.setFromAxisAngle(i.side, ep)); }
       if (now > blink + 0.2) blink = now + 1.8 + Math.random() * 4;
       const shut = still || now < blink ? 0 : Math.sin(clamp((now - blink) / 0.17, 0, 1) * Math.PI);
       for (const l of lids) l.top.position.lerpVectors(l.open, l.shut, shut);
+      B.Head.updateMatrixWorld(true);
     },
   };
 }

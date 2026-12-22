@@ -210,7 +210,7 @@ async function nextCharacter() {
     if (CHOICES[chosen] !== choice) return; // the button was pressed again meanwhile
     for (const p of people) scene.remove(p.group);
     people = ready;
-    for (const p of people) scene.add(p.group);
+    for (const p of people) { p.arrive(); scene.add(p.group); }
     seatPeople(); wake(600);
   } catch (e) {
     console.warn(e); for (const w of choice.who) made.delete(w.id);
