@@ -2,19 +2,24 @@
 // made smaller for the web. Each sits facing +z in the same space as a chair.
 import * as THREE from './lib/three.module.js';
 
+// How each kind of body sits in these chairs, and the recorded movements it uses.
+const MAN = { moves: 'm', forward: 0.1, heel: 0.45, up: 0.02, crosses: true }, WOMAN = { moves: 'f', forward: 0.115, heel: 0.43, up: 0.035, crosses: false };
 export const CHARACTERS = [
-  { id: 'quill', name: 'Quill', moves: 'm', forward: 0.1, heel: 0.42, up: 0.02, crosses: true },
-  { id: 'sable', name: 'Sable', moves: 'f', forward: 0.115, heel: 0.43, up: 0.035, crosses: false },
+  { id: 'quill', name: 'Quill', ...MAN }, { id: 'ash', name: 'Ash', ...MAN }, { id: 'rook', name: 'Rook', ...MAN }, { id: 'flint', name: 'Flint', ...MAN },
+  { id: 'wren', name: 'Wren', ...MAN }, { id: 'slate', name: 'Slate', ...MAN }, { id: 'birch', name: 'Birch', ...MAN },
+  { id: 'sable', name: 'Sable', ...WOMAN }, { id: 'juno', name: 'Juno', ...WOMAN, forward: 0.14, heel: 0.48 }, { id: 'opal', name: 'Opal', ...WOMAN, forward: 0.14, heel: 0.48 }, { id: 'iris', name: 'Iris', ...WOMAN, forward: 0.14, heel: 0.48 },
 ];
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const q1 = new THREE.Quaternion(), m1 = new THREE.Matrix4();
 
+const pictures = new Map(); // shared, so a character in the chair and in the mirror use the same pictures
 function picture(url, colour) {
-  return new Promise((done, fail) => new THREE.TextureLoader().load(url, (t) => {
+  if (!pictures.has(url)) pictures.set(url, new Promise((done, fail) => new THREE.TextureLoader().load(url, (t) => {
     if (colour) t.colorSpace = THREE.SRGBColorSpace;
     t.anisotropy = 4; t.wrapS = t.wrapT = THREE.RepeatWrapping; done(t);
-  }, undefined, () => fail(new Error(`Could not load ${url}`))));
+  }, undefined, () => { pictures.delete(url); fail(new Error(`Could not load ${url}`)); })));
+  return pictures.get(url);
 }
 
 // Darkens the places where the body meets the chair, which the room's soft light cannot reach.
@@ -33,6 +38,32 @@ const settle = (material, shine = 1) => {
   return material;
 };
 
+// The same materials, drawn as a reflection. Each point is flipped to the far side of the mirror and then
+// pulled along the line of sight to lie just in front of the glass, so the cupboard door cannot hide it.
+export function reflected(material, mirror) {
+  const m = material.clone(), flip = material.side === THREE.DoubleSide ? '-' : '';
+  if (!flip) m.side = THREE.BackSide;
+  m.onBeforeCompile = (s) => {
+    material.onBeforeCompile(s); s.uniforms.mirror = mirror.placeIn; s.uniforms.person = mirror.person;
+    s.vertexShader = s.vertexShader.replace('varying vec3 vSeat;', 'varying vec3 vSeat; varying vec3 vGlass; uniform mat4 mirror; uniform vec3 person;')
+      .replace('#include <normal_vertex>', `
+        vec3 faceOut = mirror[2].xyz, wn = normalize(mat3(modelMatrix) * objectNormal); wn -= 2.0 * dot(wn, faceOut) * faceOut;
+        transformedNormal = ${flip}(viewMatrix * vec4(wn, 0.0)).xyz;
+        #include <normal_vertex>`)
+      .replace('#include <project_vertex>', `
+        vec4 mw = modelMatrix * vec4(transformed, 1.0); float off = dot(mw.xyz - mirror[3].xyz, faceOut); mw.xyz -= 2.0 * off * faceOut;
+        vec4 mvPosition = viewMatrix * mw; vSeat = vec3(-1.0, transformed.y, 0.0);
+        float eye = dot(cameraPosition - mirror[3].xyz, faceOut), t = eye / (eye + max(off, 0.001));
+        vec3 onGlass = cameraPosition + (mw.xyz - cameraPosition) * t; vGlass = (transpose(mat3(mirror)) * (onGlass - mirror[3].xyz)); vGlass.z = min(eye, off);
+        gl_Position = projectionMatrix * viewMatrix * vec4(cameraPosition + (onGlass - cameraPosition) * (0.9955 + 0.004 * clamp((off - dot(person - mirror[3].xyz, faceOut)) * 0.6 + 0.5, 0.0, 1.0)), 1.0);`);
+    s.fragmentShader = s.fragmentShader.replace('varying vec3 vSeat;', 'varying vec3 vSeat; varying vec3 vGlass;')
+      .replace('#include <clipping_planes_fragment>', `if (abs(vGlass.x) > ${mirror.w.toFixed(3)} || abs(vGlass.y) > ${mirror.h.toFixed(3)} || vGlass.z < 0.01) discard;
+#include <clipping_planes_fragment>`);
+  };
+  m.customProgramCacheKey = () => material.customProgramCacheKey() + ' reflected ' + flip;
+  return m;
+}
+
 const library = new Map(); // recorded movements, shared by everyone who uses them
 function movesFor(kind, version) {
   if (!library.has(kind)) library.set(kind, fetch(`people/moves-${kind}.bin?v=${version}`).then((r) => { if (!r.ok) throw new Error('Movements missing'); return r.arrayBuffer(); }).then((buf) => {
@@ -44,11 +75,12 @@ function movesFor(kind, version) {
 
 export async function makePerson(who, version) {
   const at = (f) => `people/${who.id}/${f}?v=${version}`;
-  const [moves, file, body, bodyBumps, head, headBumps, hair, hairShape] = await Promise.all([
-    movesFor(who.moves, version),
-    fetch(at('body.bin')).then((r) => { if (!r.ok) throw new Error('Character file missing'); return r.arrayBuffer(); }),
-    picture(at('body.jpg'), true), picture(at('body-bumps.jpg')), picture(at('head.jpg'), true), picture(at('head-bumps.jpg')), picture(at('hair.jpg'), true), picture(at('hair-shape.jpg'))]);
+  const [moves, file] = await Promise.all([movesFor(who.moves, version), fetch(at('body.bin')).then((r) => { if (!r.ok) throw new Error('Character file missing'); return r.arrayBuffer(); })]);
   const size = new DataView(file).getUint32(0, true), info = JSON.parse(new TextDecoder().decode(new Uint8Array(file, 4, size)));
+  const has = (k) => info.groups.some((g) => g.k === k); // some have no separate hair, one wears glasses
+  const [body, bodyBumps, head, headBumps, hair, hairShape, specs, specsShape] = await Promise.all([picture(at('body.jpg'), true), picture(at('body-bumps.jpg')), picture(at('head.jpg'), true), picture(at('head-bumps.jpg')),
+    ...(has('opacity') ? [picture(at('hair.jpg'), true), picture(at('hair-shape.jpg'))] : [null, null]),
+    ...(has("glasses") ? [picture(at("glasses.jpg"), true), picture(at("glasses-shape.jpg"))] : [])]);
   let p = 4 + size; const take = (T, n) => { const a = new T(file, p, n); p += a.byteLength; return a; };
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(take(Float32Array, info.v * 3), 3));
@@ -60,7 +92,8 @@ export async function makePerson(who, version) {
   const looks = {
     body: settle(new THREE.MeshStandardMaterial({ map: body, color: new THREE.Color(1, 0.96, 1.06), normalMap: bodyBumps, roughness: 0.82 })),
     head: settle(new THREE.MeshStandardMaterial({ map: head, normalMap: headBumps, roughness: 0.56 })),
-    opacity: settle(new THREE.MeshStandardMaterial({ map: hair, alphaMap: hairShape, roughness: 0.62, side: THREE.DoubleSide, alphaTest: 0.35, alphaToCoverage: true }), 0.4),
+    opacity: hair && settle(new THREE.MeshStandardMaterial({ map: hair, alphaMap: hairShape, roughness: 0.62, side: THREE.DoubleSide, alphaTest: 0.35, alphaToCoverage: true }), 0.4),
+    glasses: specs && settle(new THREE.MeshStandardMaterial({ map: specs, alphaMap: specsShape, transparent: true, depthWrite: false, roughness: 0.25, side: THREE.DoubleSide })),
   };
   info.groups.forEach((g, i) => geo.addGroup(g.s, g.c, i));
 
@@ -108,6 +141,7 @@ export async function makePerson(who, version) {
   };
   const flat = {}, front = V(0, 0, 1).applyQuaternion(new THREE.Quaternion().setFromRotationMatrix(rest[bones.indexOf(B.Head)]).invert());
   for (const s of ['L', 'R']) flat[s] = new THREE.Quaternion().setFromRotationMatrix(rest[bones.indexOf(B[`${s} Foot`])]);
+  for (const s of ['L', 'R']) flat[`${s}y`] = rest[bones.indexOf(B[`${s} Foot`])].elements[13];
   const turnOf = (b) => new THREE.Quaternion().setFromRotationMatrix(rest[bones.indexOf(b)]), ankleRest = {};
   for (const s of ['L', 'R']) ankleRest[s] = turnOf(B[`${s} Calf`]).invert().multiply(new THREE.Quaternion().setFromAxisAngle(X, 0.35)).multiply(flat[s]);
 
@@ -146,7 +180,8 @@ export async function makePerson(who, version) {
     for (const s of ['L', 'R']) {
       const foot = B[`${s} Foot`], back = q1.copy(face).invert(), at = where(foot).sub(group.getWorldPosition(tmp)).applyQuaternion(back);
       const knee = where(B[`${s} Calf`]), q = facing(foot), z = softMax(at.z, who.heel);
-      at.z = z; at.y -= who.up; // feet stay on the floor limb(B[`${s} Thigh`], B[`${s} Calf`], foot, inChair(at.x, at.y, at.z), knee); setFacing(foot, q);
+      at.z = z; at.y -= who.up; // feet stay on the floor
+      limb(B[`${s} Thigh`], B[`${s} Calf`], foot, inChair(at.x, at.y, at.z), knee); setFacing(foot, q);
     }
   };
   // Lay a resting hand on the upper leg: k2 = how far along the thigh, across = how much the fingers point over it
@@ -197,14 +232,44 @@ export async function makePerson(who, version) {
   // ---- Living details
   const eyeRest = ['LEye', 'REye'].map((n) => { const inv = new THREE.Quaternion().setFromRotationMatrix(rest[bones.indexOf(B[n])]).invert(); return { b: B[n], q: B[n].quaternion.clone(), up: UP.clone().applyQuaternion(inv), side: X.clone().applyQuaternion(inv) }; });
   const lids = ['L', 'R'].map((s) => ({ top: B[`${s}EyeBlinkTop`], open: B[`${s}EyeBlinkTop`].position.clone(), shut: B[`${s}EyeBlinkTop`].position.clone().lerp(B[`${s}EyeBlinkBottom`].position, 0.62) }));
+  const asMade = bones.map((b) => [b.quaternion.clone(), b.position.clone()]);
   sample(clip, 0); const level = new Map([B.Neck, B.Head].map((b) => [b, b.quaternion.clone()])), watch = { on: 1, free: 0.7, behind: false };
   const look = V(), ahead = V(), gaze = { yaw: 0, pitch: 0, fy: 0, fp: 0, ty: 0, tp: 0, start: 0, takes: 0 }, attention = { goal: 1, next: 6 };
   let last = null, blink = 1, glance = { yaw: 0, pitch: 0, next: 0 };
+  // ---- Standing, for the mirror. The person copies the visitor's head, and their hands in VR.
+  const upright = bones.map((b, i) => ({ b, q: asMade[i][0], p: asMade[i][1] }));
+  const eyesAt = V(...['LEye', 'REye'].map((n) => rest[bones.indexOf(B[n])].elements).reduce((a, e) => [a[0] + e[12] / 2, a[1] + e[13] / 2, a[2] + e[14] / 2], [0, 0, 0]));
+  const standUp = (now, { eyes, yaw, pitch, hands }) => { // group: on the floor below the visitor, turned as their body
+    for (const u of upright) { u.b.quaternion.copy(u.q); u.b.position.copy(u.p); }
+    group.updateMatrixWorld(); face.setFromRotationMatrix(group.matrixWorld);
+    const drop = clamp(eyes - eyesAt.y, -0.75, 0.12), bow = clamp(-drop - 0.1, 0, 0.5);
+    B.Root.position.y += drop; B.Root.position.z -= eyesAt.z + bow * 0.2; mesh.updateMatrixWorld(true);
+    const breath = Math.sin(now * 1.45), sway = Math.sin(now * 0.43) * 0.008;
+    turn(B.Spine, spin(X, bow * 0.5)); turn(B.Spine1, spin(X, -0.008 * breath)); turn(B.Spine2, spin(X, -0.01 * breath).multiply(spin(UP, sway)));
+    for (const s of ['L', 'R']) {
+      const k = s === 'L' ? 1 : -1, foot = B[`${s} Foot`], knee = where(B[`${s} Calf`]);
+      limb(B[`${s} Thigh`], B[`${s} Calf`], foot, inChair(k * 0.1, flat[`${s}y`], -eyesAt.z + (k > 0 ? 0.02 : -0.02)), knee.add(tmp.set(k * 0.05, 0, 0.6).applyQuaternion(face)));
+      setFacing(foot, face.clone().multiply(new THREE.Quaternion().setFromAxisAngle(UP, k * 0.14)).multiply(flat[s]));
+      const hand = B[`${s} Hand`], arm = B[`${s} UpperArm`], h = hands?.[s];
+      const to = h ? h.at.clone() : inChair(k * (0.27 + 0.004 * breath), 0.83 + drop, -eyesAt.z + 0.05);
+      const elbow = h ? where(arm).add(tmp.set(k * 0.25, -0.45, -0.25).applyQuaternion(face)) : where(arm).add(tmp.set(k * 0.12, -0.3, -0.5).applyQuaternion(face));
+      const f = h ? h.fingers : V(-k * 0.05, -1, 0.12).applyQuaternion(face), back = h ? h.back : V(k, 0, 0.25).applyQuaternion(face);
+      f.normalize(); back.addScaledVector(f, -back.dot(f)).normalize();
+      limb(arm, B[`${s} Forearm`], hand, to, elbow); setFacing(hand, new THREE.Quaternion().setFromRotationMatrix(m1.makeBasis(f, back, f.clone().cross(back))).multiply(palm[s]));
+    }
+    for (const [b, k] of [[B.Neck, 0.4], [B.Head, 0.6]]) turn(b, spin(UP, clamp(yaw, -1.2, 1.2) * k).multiply(spin(X, (pitch - bow * 0.5) * k)));
+    for (const i of eyeRest) i.b.quaternion.copy(i.q);
+    if (now > blink + 0.2) blink = now + 1.8 + Math.random() * 4;
+    const shut = now < blink ? 0 : Math.sin(clamp((now - blink) / 0.17, 0, 1) * Math.PI);
+    for (const l of lids) l.top.position.lerpVectors(l.open, l.shut, shut);
+    B.Root.updateMatrixWorld(true);
+  };
   return {
     group, bones: B, legs,
     get doing() { return clip.n; },
     play(name) { clip = clips.find((c) => c.n.endsWith(name)); time = 0; },
     arrive() { last = null; },
+    standUp, mesh, looks, groups: info.groups,
     update(now, visitor, still) {
       if (last === null) { last = now; legs.c = legs.goal = 0; legs.until = now + 9 + Math.random() * 14; clip = clips.find((c) => /breathe/.test(c.n)); time = 0; fidgeted = false; }
       const dt = clamp(now - last, 0, 0.1); last = now;

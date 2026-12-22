@@ -125,7 +125,7 @@ function buildRemote() {
   ] };
 }
 
-function withShading(shape, ambient, lit) {
+export function withShading(shape, ambient, lit) {
   const geo = new THREE.BufferGeometry(), n = shape.attributes.position.count, bake = new Float32Array(n * 4);
   for (const k of ['position', 'normal', 'uv', 'hide']) geo.setAttribute(k, shape.attributes[k]);
   geo.setIndex(shape.index);
@@ -143,7 +143,7 @@ function picture(w, h, paint, srgb = true) {
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4;
   return t;
 }
-const walnutGrain = () => picture(256, 512, (g, w, h) => {
+export const walnutGrain = () => picture(256, 512, (g, w, h) => {
   let seed = 5; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   g.fillStyle = '#b98a62'; g.fillRect(0, 0, w, h);
   for (let i = 0; i < 520; i++) {

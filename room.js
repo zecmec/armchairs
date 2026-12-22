@@ -17,7 +17,7 @@ const DITHER = `float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.0
   gl_FragColor = vec4(c, 1.0);
   #include <colorspace_fragment>
   gl_FragColor.rgb += n / 255.0;`;
-const AREA = 9; // metres of floor covered by the shadow picture
+const AREA = 11; // metres of floor covered by the shadow picture
 
 export function buildRoom(scene, shadow) {
   const sky = new THREE.Mesh(new THREE.SphereGeometry(200, 24, 16), new THREE.ShaderMaterial({
@@ -41,7 +41,9 @@ export function buildRoom(scene, shadow) {
   for (const m of [sky, floor]) { m.frustumCulled = false; scene.add(m); }
   floor.renderOrder = 1; sky.renderOrder = 2; // chairs first, so hidden pixels are skipped
   // Both follow the visitor, so there is never an edge to reach.
-  return (x, z) => { sky.position.set(x, 0, z); floor.position.set(x, 0, z); };
+  const follow = (x, z) => { sky.position.set(x, 0, z); floor.position.set(x, 0, z); };
+  follow.shadow = (picture) => { floor.material.uniforms.shadow.value = picture; };
+  return follow;
 }
 
 // Flattens the chairs onto the floor from hundreds of light directions and averages
