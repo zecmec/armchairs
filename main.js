@@ -368,7 +368,7 @@ function updateDressing(now, dt, eyes, yaw, pitch, tracked) {
   let gap = Math.atan2(Math.sin(yaw - body.yaw), Math.cos(yaw - body.yaw)); if (Math.abs(gap) > 1.6) { body.yaw = yaw; gap = 0; }
   body.yaw += gap * (1 - Math.exp(-dt * (Math.abs(gap) > 0.5 ? 6 : 1.5)));
   me3d.group.position.set(eyes.x, 0, eyes.z); me3d.group.rotation.y = body.yaw + Math.PI;
-  me3d.standUp(now, { eyes: eyes.y, yaw: Math.atan2(Math.sin(yaw - body.yaw), Math.cos(yaw - body.yaw)), pitch: -pitch, hands: tracked });
+  const stepping = me3d.standUp(now, { eyes: eyes.y, yaw: Math.atan2(Math.sin(yaw - body.yaw), Math.cos(yaw - body.yaw)), pitch: -pitch, hands: tracked }); me3d.under.forEach((f, i) => dressing.mirror.feet.value[i].copy(f)); if (stepping) wake(120);
 }
 function trackedHands() { // where the controllers are, for the arms in the mirror
   const out = {};
@@ -539,7 +539,7 @@ function glideTo(to, time) {
   const from = { ...me };
   if (to.yaw !== undefined) to.yaw = from.yaw + Math.atan2(Math.sin(to.yaw - from.yaw), Math.cos(to.yaw - from.yaw));
   const far = Math.hypot((to.x ?? me.x) - me.x, (to.z ?? me.z) - me.z);
-  glide = { from, to, start: performance.now(), time: calm.matches ? 1 : time ?? clamp(500 + far * 220, 600, 1500) };
+  glide = { from, to, start: performance.now(), time: calm.matches ? 1 : time ?? (place === 'dressing' ? clamp(500 + far * 480, 600, 2600) : clamp(500 + far * 220, 600, 1500)) }; // at walking pace where you can see yourself
   wake(glide.time + 250);
 }
 function sit(chair) {

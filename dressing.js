@@ -145,14 +145,15 @@ export function makeDressingRoom(shaded, leather, lampDirs, characters, version,
   for (const d of doors) d.within = d.wing.matrixWorld.clone().invert();
 
   // The mirror glass reflects the hall behind you; the person is drawn over it separately.
-  const mirror = { w: GLASS.w, h: GLASS.h, placeIn: { value: new THREE.Matrix4().makeTranslation(0, GLASS.y, GLASS.z) }, person: { value: new THREE.Vector3(0, 0, 99) }, glass: null };
+  const mirror = { w: GLASS.w, h: GLASS.h, placeIn: { value: new THREE.Matrix4().makeTranslation(0, GLASS.y, GLASS.z) }, person: { value: new THREE.Vector3(0, 0, 99) }, feet: { value: [new THREE.Vector3(0, 0, 99), new THREE.Vector3(0, 0, 99)] }, glass: null };
   mirror.glass = new THREE.Mesh(new THREE.PlaneGeometry(GLASS.w * 2, GLASS.h * 2), new THREE.ShaderMaterial({
-    uniforms: { ...deco.uniforms, person: mirror.person, mirror: mirror.placeIn },
+    uniforms: { ...deco.uniforms, person: mirror.person, feet: mirror.feet, mirror: mirror.placeIn },
     vertexShader: 'varying vec3 w; void main() { vec4 p = modelMatrix * vec4(position, 1.0); w = p.xyz; gl_Position = projectionMatrix * viewMatrix * p; }',
-    fragmentShader: `varying vec3 w; uniform vec3 person; uniform mat4 mirror; ${deco.optics} void main() {
+    fragmentShader: `varying vec3 w; uniform vec3 person, feet[2]; uniform mat4 mirror; ${deco.optics} void main() {
       vec3 d = reflect(normalize(w - cameraPosition), mirror[2].xyz);
       vec3 c = hall(w, d, 0.0);
-      if (d.y < 0.0) { vec2 f = w.xz - d.xz * w.y / d.y; c *= 1.0 - 0.45 * exp(-14.0 * dot(f - person.xz, f - person.xz)); }
+      if (d.y < 0.0) { vec2 f = w.xz - d.xz * w.y / d.y; c *= 1.0 - 0.45 * exp(-9.0 * dot(f - person.xz, f - person.xz));
+        for (int i = 0; i < 2; i++) { vec2 q = f - feet[i].xz; c *= 1.0 - 0.72 * exp(-55.0 * dot(q, q)) * clamp(1.0 - feet[i].y * 6.0, 0.2, 1.0); } } // a dark patch under each shoe
       vec2 e = (transpose(mat3(mirror)) * (w - mirror[3].xyz)).xy; float edge = max(abs(e.x) - ${(GLASS.w - 0.018).toFixed(3)}, abs(e.y) - ${(GLASS.h - 0.018).toFixed(3)});
       c *= edge > 0.0 ? 0.86 : 0.95; // a bevelled edge
       gl_FragColor = vec4(c, 1.0);
