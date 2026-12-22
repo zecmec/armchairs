@@ -15,6 +15,7 @@ button { pointer-events: auto; min-height: 46px; padding: 0 24px; border-radius:
 .plain:hover { background: #f8eeee; }
 button:focus-visible { outline: 3px solid #5c1216; outline-offset: 3px; }
 #version { position: fixed; right: max(12px, env(safe-area-inset-right)); top: max(8px, env(safe-area-inset-top)); margin: 0; font-size: 13px; color: #6b6361; pointer-events: none; }
+body.dark #version { color: #cfc6c2; }
 #panel p:last-child { margin: 8px 0 0; }
 #read { pointer-events: auto; color: #5c1216; padding: 6px 8px; display: inline-block; border-radius: 6px; background: rgb(250 249 248 / .88); }
 #read:focus-visible { outline: 3px solid #5c1216; outline-offset: 2px; border-radius: 4px; }

@@ -205,11 +205,11 @@ function paintBroadcast() {
 
 function screenMaterial(page) {
   return new THREE.ShaderMaterial({
-    uniforms: { page: { value: page.tex }, row: { value: 0 }, now: { value: 0 }, live: { value: new THREE.Vector2() }, sound: { value: 0 }, calm: { value: 0 }, glow: { value: 0 }, level: { value: 0 }, showLevel: { value: 0 } },
+    uniforms: { page: { value: page.tex }, row: { value: 0 }, now: { value: 0 }, live: { value: new THREE.Vector2() }, sound: { value: 0 }, calm: { value: 0 }, glow: { value: 0 }, off: { value: 0 }, level: { value: 0 }, showLevel: { value: 0 } },
     vertexShader: `varying vec2 v; varying vec3 n, e; void main() { v = uv; vec4 p = modelViewMatrix * vec4(position, 1.0);
       n = normalMatrix * normal; e = -p.xyz; gl_Position = projectionMatrix * p; }`,
     fragmentShader: `
-      uniform sampler2D page; uniform float row, now, sound, calm, glow, level, showLevel; uniform vec2 live;
+      uniform sampler2D page; uniform float row, now, sound, calm, glow, off, level, showLevel; uniform vec2 live;
       varying vec2 v; varying vec3 n, e;
       const float COLS = ${page.columns.toFixed(1)}, PER = ${page.perColumn.toFixed(1)}, ROWS = ${page.rows.toFixed(1)};
       float ink(vec2 px, vec2 dx, vec2 dy) { vec2 s = vec2(COLS * 1024.0, 4096.0); return textureGrad(page, px / s, dx / s, dy / s).r; }
@@ -248,7 +248,7 @@ function screenMaterial(page) {
         vec3 N = normalize(n), E = normalize(e), R = reflect(-E, N);
         float shine = smoothstep(0.55, 0.95, dot(R, normalize((viewMatrix * vec4(-0.35, 0.75, 0.62, 0.0)).xyz)));
         c += vec3(0.022, 0.026, 0.024) * (0.2 + 1.2 * shine) + 0.10 * pow(1.0 - max(dot(N, E), 0.0), 4.0) + glow * vec3(0.01, 0.05, 0.01);
-        gl_FragColor = vec4(c, 1.0);
+        gl_FragColor = vec4(c * (1.0 - 0.97 * off), 1.0);
         #include <colorspace_fragment>
       }`,
   });
@@ -284,7 +284,7 @@ function makeSpeaker() {
   }
   const f = new THREE.Vector3(), u = new THREE.Vector3();
   return {
-    ready, place,
+    ready, place, get ctx() { return ctx; },
     time: () => (voice && !voice.paused && voice.readyState > 2 && !voice.seeking ? voice.currentTime : null),
     async on(at) {
       ready(); if (!ctx) return false;
@@ -370,6 +370,7 @@ export function makeTelevision(shaded, lampDirs, calm) {
     changeLevel(by) { speaker.level += by; levelSeen = performance.now() / 1000; },
     glow(v) { plastic.emissiveIntensity = v; },
     pressKey(which, amount) { caps.forEach((c, i) => { c.position.y = KEY_TOP - (i === which ? 0.003 * amount : 0); }); },
+    switchedOff(v) { screen.uniforms.off.value = v; }, // its picture has left for the big screen
     pointAt(on) { screen.uniforms.glow.value = on ? 1 : 0; },
     update(seconds) {
       let t = clock();

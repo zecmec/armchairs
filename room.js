@@ -20,22 +20,26 @@ const DITHER = `float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.0
 const AREA = 11; // metres of floor covered by the shadow picture
 
 export function buildRoom(scene, shadow) {
+  // dark: how far the room has dimmed. glow: the light from the cinema screen. shade: how strong the shadows are.
+  const dark = { value: 0 }, shade = { value: 1 }, glow = { value: new THREE.Color(0, 0, 0) }, screen = { value: new THREE.Vector3(4, -7, 0) };
   const sky = new THREE.Mesh(new THREE.SphereGeometry(200, 24, 16), new THREE.ShaderMaterial({
-    side: THREE.BackSide, depthWrite: false,
+    side: THREE.BackSide, depthWrite: false, uniforms: { dark },
     vertexShader: 'varying vec3 d; void main() { d = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader: `varying vec3 d; void main() {
-      vec3 c = mix(${HORIZON}, vec3(0.985), smoothstep(0.0, 0.75, normalize(d).y));
+    fragmentShader: `uniform float dark; varying vec3 d; void main() {
+      vec3 c = mix(${HORIZON}, vec3(0.985), smoothstep(0.0, 0.75, normalize(d).y)) * mix(1.0, 0.007, dark);
       ${DITHER} }`,
   }));
   const floor = new THREE.Mesh(new THREE.CircleGeometry(190, 48).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
-    uniforms: { shadow: { value: shadow } },
+    uniforms: { shadow: { value: shadow }, dark, shade, glow, screen },
     vertexShader: 'varying vec2 w; void main() { vec4 p = modelMatrix * vec4(position, 1.0); w = p.xz; gl_Position = projectionMatrix * viewMatrix * p; }',
-    fragmentShader: `uniform sampler2D shadow; varying vec2 w; void main() {
+    fragmentShader: `uniform sampler2D shadow; uniform float dark, shade; uniform vec3 glow, screen; varying vec2 w; void main() {
       float r = length(w);
       vec3 c = mix(vec3(0.955, 0.952, 0.945), ${HORIZON}, smoothstep(0.5, 13.0, r));
       float light = texture2D(shadow, w / ${AREA.toFixed(1)} + 0.5).r;
-      light = mix(light, 1.0, smoothstep(${(AREA * 0.36).toFixed(2)}, ${(AREA * 0.49).toFixed(2)}, r));
-      c *= mix(vec3(0.10, 0.078, 0.074), vec3(1.0), light);
+      light = mix(1.0, light, shade); light = mix(light, 1.0, smoothstep(${(AREA * 0.36).toFixed(2)}, ${(AREA * 0.49).toFixed(2)}, r));
+      c *= mix(vec3(0.10, 0.078, 0.074), vec3(1.0), light) * mix(1.0, 0.007, dark);
+      vec2 away = vec2(max(abs(w.x) - screen.x, 0.0), w.y - screen.y);
+      c += glow * light * dark * 0.34 / (1.0 + 0.11 * dot(away, away)) * smoothstep(-0.2, 1.2, away.y);
       ${DITHER} }`,
   }));
   for (const m of [sky, floor]) { m.frustumCulled = false; scene.add(m); }
@@ -43,6 +47,7 @@ export function buildRoom(scene, shadow) {
   // Both follow the visitor, so there is never an edge to reach.
   const follow = (x, z) => { sky.position.set(x, 0, z); floor.position.set(x, 0, z); };
   follow.shadow = (picture) => { floor.material.uniforms.shadow.value = picture; };
+  Object.assign(follow, { dark, shade, glow });
   return follow;
 }
 
