@@ -19,7 +19,7 @@ export function makePanel(root, builder) {
       e.append(face); if (b.label) e.append(el('span', '', b.label)); else e.setAttribute('aria-label', b.name);
       const head = b.group && b.group !== group ? [el('h3', '', b.group)] : []; group = b.group; return [...head, e];
     }));
-    tools.replaceChildren(...m.tools.map((b) => { const e = button(b, b.id === 'close' ? 'tool main' : 'tool'); e.textContent = b.label; return e; }));
+    tools.replaceChildren(...m.tools.map((b) => { const e = button(b, b.id === 'close' ? 'tool main' : b.id === 'remove' || b.id === 'delete' ? 'tool danger' : 'tool'); e.textContent = b.label; return e; }));
     tiles.scrollTop = scroll; if (focus) root.querySelector(`[data-id="${CSS.escape(focus)}"]`)?.focus();
   };
 }
@@ -42,7 +42,7 @@ export function makeBoard(scene, builder) {
     g.restore();
   }
   const line = (s, x, y, w, font, colour = '#3b2f2c', align = 'center') => { g.font = font; g.fillStyle = colour; g.textAlign = align; g.textBaseline = 'middle'; g.fillText(s, x, y, w); };
-  function box(b, x, y, w, h, main) { const hot = over === b.id && !b.off; g.fillStyle = b.on || main ? '#5c1216' : hot ? '#f3dcdc' : '#fff'; g.beginPath(); g.roundRect(x, y, w, h, 12); g.fill(); g.strokeStyle = b.off ? '#d8cfca' : '#5c1216'; g.lineWidth = hot ? 5 : 2; g.stroke(); if (!b.off) spots.push({ id: b.id, x, y, w, h }); return b.on || main ? '#fff' : b.off ? '#a89e99' : '#5c1216'; }
+  function box(b, x, y, w, h, main) { const hot = over === b.id && !b.off; g.fillStyle = b.on || main ? '#5c1216' : b.id === 'remove' || b.id === 'delete' ? '#f6cfcf' : hot ? '#f3dcdc' : '#fff'; g.beginPath(); g.roundRect(x, y, w, h, 12); g.fill(); g.strokeStyle = b.off ? '#d8cfca' : '#5c1216'; g.lineWidth = hot ? 5 : 2; g.stroke(); if (!b.off) spots.push({ id: b.id, x, y, w, h }); return b.on || main ? '#fff' : b.off ? '#a89e99' : '#5c1216'; }
   function draw() {
     if (!mesh.visible) return; const m = builder.menu(), key = m.tabs.find((b) => b.on)?.id ?? 'chosen'; if (key !== lastTab) { page = 0; lastTab = key; }
     spots = []; g.fillStyle = '#f7f3ee'; g.fillRect(0, 0, W, H); g.strokeStyle = '#a58450'; g.lineWidth = 8; g.strokeRect(6, 6, W - 12, H - 12);
@@ -58,10 +58,10 @@ export function makeBoard(scene, builder) {
   const inverse = new THREE.Matrix4(), ray = new THREE.Ray(), flat = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0), hit = new THREE.Vector3();
   return {
     mesh, draw,
-    put(x, y, z, yaw) { const turn = yaw + 0.45; mesh.position.set(x - Math.sin(turn) * 1.25, Math.max(0.95, y - 0.2), z - Math.cos(turn) * 1.25); mesh.rotation.set(0, turn, 0); mesh.updateMatrixWorld(true); inverse.copy(mesh.matrixWorld).invert(); mesh.visible = true; draw(); },
+    put(x, y, z, yaw) { const turn = yaw + 0.45; mesh.position.set(x - Math.sin(turn) * 1.25, Math.max(0.95, y - 0.2), z - Math.cos(turn) * 1.25); mesh.rotation.set(0, turn, 0); mesh.updateMatrixWorld(true); mesh.visible = true; draw(); },
     hide() { mesh.visible = false; dot.visible = false; over = null; },
     look(line) { // where a straight line meets the board, or null
-      if (!mesh.visible) return null; ray.copy(line).applyMatrix4(inverse); const high = WIDE * H / W;
+      if (!mesh.visible) return null; inverse.copy(mesh.matrixWorld).invert(); ray.copy(line).applyMatrix4(inverse); const high = WIDE * H / W;
       if (ray.origin.z < 0 || !ray.intersectPlane(flat, hit) || Math.abs(hit.x) > WIDE / 2 || Math.abs(hit.y) > high / 2) return null;
       const x = (hit.x / WIDE + 0.5) * W, y = (0.5 - hit.y / high) * H, s = spots.find((s) => x >= s.x && x <= s.x + s.w && y >= s.y && y <= s.y + s.h);
       return { id: s?.id ?? null, x: hit.x, y: hit.y, at: hit.clone().applyMatrix4(mesh.matrixWorld) };

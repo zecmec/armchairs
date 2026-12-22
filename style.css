@@ -43,3 +43,7 @@ body.building #panel { display: none; }
   #toolkit .face { height: 44px; } #toolkit .tools button { flex: 1 1 21%; min-height: 38px; } #toolkit .tabs { gap: 4px; } #toolkit .tabs button { padding: 0 7px; font-size: 13px; }
 }
 #toolkit h3 { grid-column: 1 / -1; margin: 4px 0 0; font: 600 14px/1.2 Georgia, serif; color: #4e0d0f; }
+#toolkit { cursor: grab; touch-action: manipulation; }
+#toolkit.held { cursor: grabbing; user-select: none; }
+#toolkit .tabs button { flex: 1 1 28%; }
+#toolkit button.danger { background: #f9e2e2; border-color: #b3262e; color: #8c1f24; }

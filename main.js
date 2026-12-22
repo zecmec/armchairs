@@ -13,6 +13,7 @@ import { makeSurroundings, HALF } from './surroundings.js';
 import { makeBuilder, memory, save } from './builder.js';
 import { lighter } from './items.js';
 import { makePanel, makeBoard } from './toolkit.js';
+import { makePanes, dragPanel } from './panes.js';
 import { LAMP, lampDirections, buildRoom, paintShadows, shadowPainter, studioReflections } from './room.js';
 
 const STANDING_EYES = 1.62, SEATED_EYES = 1.17;
@@ -343,8 +344,11 @@ for (const i of [0, 1]) $('own' + i).onclick = () => goTo('construct', memory.ro
 const surroundings = makeSurroundings(construct, followVisitor.floor, lamp, scene);
 const grown = ambient.map((a, i) => withShading(shapes[i], a, a.map((v) => Math.sqrt(v)))); // an armchair that may face any way
 const builder = makeBuilder({ parent: construct, shaded, grain, woodMap: (() => { const t = walnutGrain(); t.repeat.set(0.62, 0.2); return t; })(), wingback: grown.map((g, i) => lighter(g, i === 2 ? 0.005 : 0.013)), changed: toolkitChanged, moved: () => wake(300), portrait });
-const drawPanel = makePanel($('toolkit'), builder), board = makeBoard(scene, builder);
+const drawPanel = makePanel($('toolkit'), builder), board = makeBoard(scene, builder), panes = makePanes();
+let floating = false; dragPanel($('toolkit'), (yes) => { if (floating !== yes) { floating = yes; resize(); } }); // once moved, the panel no longer pushes the room aside
 builder.startCover = () => roomCover.id;
+const fixed = () => [tv.box.clone().applyMatrix4(tvInverse.clone().invert()), ...chairs.map((c) => BOX.clone().applyMatrix4(c.inverse.clone().invert()))]; let firm = null;
+builder.fixed = () => (firm ??= fixed()); // the television and the two armchairs stop a thrown thing
 builder.plain = () => ({ cover: roomCover.id, walls: 'none', floor: 'none', light: 'day' });
 builder.choseCover = matchDressing;
 builder.blocked = (x, z) => { const q = pushOut(new THREE.Vector3(x, 0, z)); return Math.hypot(q.x - x, q.z - z) > 0.01; };
@@ -367,7 +371,7 @@ const allSeats = () => [...chairs, ...builder.seats];
 let painter = null, paintAt = 0, ownShadow = null;
 function paintLater(ms) { paintAt = performance.now() + ms; wake(ms + 700); }
 function paintSome(now) {
-  if (paintAt && now >= paintAt && !builder.holding) { paintAt = 0; painter?.stop(); painter = canBuild() ? shadowPainter(renderer, [...chairs.flatMap((c) => c.group.children), ...tv.solid, ...builder.meshes]) : null; }
+  if (paintAt && now >= paintAt && !builder.holding && !builder.sliding) { paintAt = 0; painter?.stop(); painter = canBuild() ? shadowPainter(renderer, [...chairs.flatMap((c) => c.group.children), ...tv.solid, ...builder.meshes]) : null; }
   if (painter) { wake(200); if (painter.step(inVR() ? 8 : 32)) { ownShadow?.free(); ownShadow = painter; followVisitor.shadow(painter.picture); painter = null; } }
   else if (builder.open && !builder.holding && builder.paintNext()) { drawPanel(); board.draw(); wake(200); }
 }
@@ -641,7 +645,7 @@ function resize() {
   camera.fov = clamp(2 * Math.atan(Math.tan(0.56) / camera.aspect) * 180 / Math.PI, 48, 80);
   camera.near = 0.05; camera.far = 500; camera.zoom = 1;
   const t = $('toolkit'); // the room moves over to make space for the toolkit
-  if (!t.hidden) { if (t.offsetWidth < w * 0.6) camera.setViewOffset(w, h, (w - t.offsetLeft) / 2, 0, w, h); else camera.setViewOffset(w, h, 0, t.offsetHeight / 2, w, h); } else camera.clearViewOffset();
+  if (!t.hidden) { if (floating) camera.clearViewOffset(); else if (t.offsetWidth < w * 0.6) camera.setViewOffset(w, h, (w - t.offsetLeft) / 2, 0, w, h); else camera.setViewOffset(w, h, 0, t.offsetHeight / 2, w, h); } else camera.clearViewOffset();
   camera.updateProjectionMatrix();
   wake();
 }
@@ -714,17 +718,31 @@ const hands = [0, 1].map((i) => {
     h.body = e.data.hand ? null : bodies[e.data.handedness === 'left' ? 1 : 0]; // bare-hand tracking has no controller to follow
     if (h.body) holder.add(h.body.group);
   });
-  aim.addEventListener('disconnected', () => { if (h.remote) putBack(h); if (h.holding) { h.holding = false; builder.release(); } h.source = null; h.trigger = h.stick = false; });
-  aim.addEventListener('selectstart', () => { if (h.remote || (h.source?.hand && canReach(h))) switchSound(); else h.trigger = true; });
+  aim.addEventListener('disconnected', () => { if (h.remote) putBack(h); letGo(h); h.source = null; h.trigger = h.stick = false; });
+  aim.addEventListener('selectstart', () => { if (h.remote || (h.source?.hand && canReach(h))) switchSound(); else if (!h.holding) { h.trigger = true; h.grab = place === 'dressing' || !jump ? within(h, builder.open, true) : null; } });
   aim.addEventListener('squeezestart', () => {
-    if (builder.open) { const found = builder.look(straight(h), 8); if (found && !builder.holding) { builder.lift(found.thing, farRay); h.holding = true; board.draw(); return; } }
-    if (canReach(h)) pickUp(h);
+    if (h.holding) return; const g = within(h, true); // the remote comes first, unless you are building
+    if (canReach(h) && (!builder.open || !g)) pickUp(h); else if (g) hold(h, g, 'grip');
   });
-  aim.addEventListener('squeezeend', () => { if (h.holding) { h.holding = false; builder.release(); } if (h.remote) putBack(h); });
-  aim.addEventListener('selectend', () => { if (h.trigger && aiming === h) land(); h.trigger = false; });
+  aim.addEventListener('squeezeend', () => { if (h.by === 'grip') letGo(h); if (h.remote) putBack(h); });
+  aim.addEventListener('selectend', () => { if (h.by === 'trigger') letGo(h); else if (h.trigger && aiming === h) land(); h.trigger = false; h.grab = null; });
   return h;
 });
 let aiming = null, target = null;
+// ---------- Picking things up ----------
+// What a hand could pick up: a pane, or one of the things you have added.
+function within(h, things, trigger) { // the instructions card only answers to the grip, as you may be aiming past it
+  const ray = straight(h);
+  for (const mesh of trigger ? [board.mesh] : [board.mesh, card]) if (panes.look(mesh, ray) && panes.holding !== mesh) return { pane: mesh, ray: ray.clone(), button: mesh === board.mesh && !!board.look(ray)?.id };
+  if (!things || !canBuild() || builder.holding) return null;
+  const found = builder.look(ray, 8); return found && found.thing !== seat ? { thing: found.thing, ray: ray.clone() } : null;
+}
+function hold(h, g, by) {
+  if (g.pane ? panes.holding : builder.holding) return;
+  if (g.pane) { if (!panes.grab(g.pane, g.ray)) return; h.holding = 'pane'; } else { builder.lift(g.thing, g.ray); h.holding = 'thing'; board.draw(); }
+  h.by = by; h.trigger = false; h.grab = null; if (aiming === h) aiming = null;
+}
+function letGo(h) { if (h.holding === 'pane') panes.release(); else if (h.holding) builder.release(); h.holding = false; h.by = null; }
 function straight(h) { h.aim.updateWorldMatrix(true, false); farRay.origin.setFromMatrixPosition(h.aim.matrixWorld); farRay.direction.set(0, 0, -1).transformDirection(h.aim.matrixWorld); return farRay; }
 
 // ---------- Remote control in VR ----------
@@ -782,7 +800,7 @@ function moveHands(dt) {
 // A short written welcome, shown until the first jump.
 const GREETING = {
   dressing: ['Welcome. First, choose who you are.', 'Hold the trigger, point at an outfit and let go.', 'Point at the floor to move, and see yourself in the mirror.', 'Then point at a door: the construct is on the right,', 'and the Zebra Lounge is on the left.'],
-  construct: ['Hold the trigger and point at the floor or a chair.', 'Let go to move there, or to sit down.', 'Push a thumbstick sideways to turn. Press it in for the toolkit.', 'Press A or X to switch the chairs.', 'Squeeze the grip to hold the TV remote.', 'Trigger for sound, thumbstick for volume.', 'Hold B or Y to go back to the dressing room.'],
+  construct: ['Hold the trigger and point at the floor or a chair.', 'Let go to move there, or to sit down.', 'Push a thumbstick sideways to turn. Press it in for the toolkit.', 'Press A or X to switch the chairs.', 'Squeeze the grip to hold the TV remote.', 'Trigger for sound, thumbstick for volume.', 'In the toolkit, hold the trigger to drag or flick things.', 'Hold B or Y to go back to the dressing room.'],
   lounge: ['Hold the trigger and point at the floor or a chair.', 'Let go to move there, or to sit down.', 'Push a thumbstick left or right to turn.', 'Press A or X to switch the chairs.', 'Squeeze the grip to pick up the TV remote. With it:', 'trigger for sound, thumbstick for volume, A or X for the cinema.', 'Hold B or Y to go back to the dressing room.'],
 };
 const card = (() => {
@@ -869,6 +887,14 @@ function aimArc(h) {
     }
     if (!target && at.y <= 0) target = { floor: pushOut(at.clone().setY(0)) };
   }
+  dots();
+  tv.pointAt(!!target?.tv); cinema.point(target?.uv); board.point(target?.spot);
+  dressing.hover(target?.dressing ? target : null);
+  highlight(target?.chair ?? null);
+  marker.visible = !!target?.floor;
+  if (target?.floor) marker.position.copy(target.floor).setY(0.004);
+}
+function dots() { // the dotted beam
   const n = path.length / 3;
   for (let i = 0; i < DOTS; i++) {
     const f = (i + 1) / DOTS * (n - 1), a = Math.floor(f), b = Math.min(n - 1, a + 1), k = f - a;
@@ -877,11 +903,6 @@ function aimArc(h) {
   }
   arc.instanceMatrix.needsUpdate = true;
   arc.visible = true;
-  tv.pointAt(!!target?.tv); cinema.point(target?.uv); board.point(target?.spot);
-  dressing.hover(target?.dressing ? target : null);
-  highlight(target?.chair ?? null);
-  marker.visible = !!target?.floor;
-  if (target?.floor) marker.position.copy(target.floor).setY(0.004);
 }
 
 const euler = new THREE.Euler(), headTurn = new THREE.Quaternion();
@@ -908,7 +929,10 @@ function vrFrame(now, dt, frame) {
     const pad = h.source?.gamepad, x = pad?.axes[2] ?? 0, y = pad?.axes[3] ?? 0;
     const press = !!pad?.buttons[3]?.pressed; // pressing a thumbstick in opens or closes the toolkit
     if (press && !h.press && canBuild() && !jump && !h.holding) { builder.toggle(); h.stick = false; card.visible = false; } h.press = press;
+    if (h.trigger && h.grab && straight(h).direction.angleTo(h.grab.ray.direction) > (h.grab.button ? 0.11 : 0.05)) hold(h, h.grab, 'trigger'); // held and moved: a drag, not a click
+    if (h.holding === 'pane') { headWorld(at); panes.carry(straight(h), Math.abs(y) > 0.2 ? y : 0, at, dt); h.turned = true; continue; }
     if (h.holding) { // the thumbstick turns what you are holding, or changes its size
+      if (pad?.buttons[5]?.pressed) { h.holding = false; h.by = null; h.home = true; builder.press('remove'); continue; } // B or Y removes it
       builder.carry(straight(h)); const far = Math.hypot(x, y); if (far > 0.7 && !h.nudged) { h.nudged = true; builder.nudge(Math.abs(x) > Math.abs(y) ? (x > 0 ? 'right' : 'left') : y < 0 ? 'bigger' : 'smaller'); } else if (far < 0.3) h.nudged = false;
       h.turned = true; continue;
     }
@@ -928,7 +952,7 @@ function vrFrame(now, dt, frame) {
       put({ x: at.x, z: at.z, yaw: rig.rotation.y + head.yaw - Math.sign(x) * Math.PI / 6, eyes });
     } else if (h.turned && Math.abs(x) < 0.3) h.turned = false;
     const home = !!pad?.buttons[5]?.pressed; // B or Y: a press goes back to the start, holding it goes back to the dressing room
-    if (home) { if (h.home !== true) h.home = (h.home || 0) + dt; if (h.home > 0.9) { h.home = true; goTo('dressing'); } }
+    if (home) { if (h.home !== true) { h.home = (h.home || 0) + dt; if (h.home > 0.9) { h.home = true; goTo('dressing'); } } }
     else { if (h.home && h.home !== true && !jump) jumpTo(VR_START[place], null); h.home = false; }
     const swap = !!pad?.buttons[4]?.pressed; // A or X: change the leather
     if (place === 'construct') {
@@ -941,7 +965,11 @@ function vrFrame(now, dt, frame) {
     h.swap = swap;
   }
   if (!aiming || !(aiming.trigger || aiming.stick)) aiming = hands.find((h) => h.source && (h.trigger || h.stick)) ?? null;
-  if (aiming && !jump) aimArc(aiming);
+  headWorld(at); panes.tick(at, dt);
+  const busy = hands.find((h) => h.holding === 'thing');
+  if (busy) { // a beam from the hand to what it is holding
+    straight(busy); path.length = 0; const o = builder.chosen; if (o) { o.space.getCenter(at); path.push(...farRay.origin.toArray(), ...at.toArray()); dots(); } marker.visible = false; board.point(null);
+  } else if (aiming && !jump) aimArc(aiming);
   else { board.point(null); cinema.point(null); arc.visible = marker.visible = false; target = null; highlight(null); tv.pointAt(false); dressing.hover(null); }
   for (const h of hands) h.ray.visible = !!h.source && h !== aiming && !h.remote;
   flyHome(now);
@@ -1007,7 +1035,7 @@ async function enterVR() {
   } finally { busy = false; }
 }
 function leftVR() {
-  session = null; for (const h of hands) h.holding = false; builder.toggle(false);
+  session = null; for (const h of hands) letGo(h); builder.toggle(false);
   vr.textContent = 'Enter VR';
   rig.updateMatrixWorld(true);
   if (head.ready) { headWorld(at); me.x = at.x; me.z = at.z; me.yaw = rig.rotation.y + head.yaw; }
@@ -1033,6 +1061,7 @@ renderer.setAnimationLoop((time, frame) => {
   const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   blendLeather(dt);
+  if (builder.tick(dt)) wake(200);
   paintSome(now);
   if (inVR()) vrFrame(now, dt, frame); else screenFrame(now, dt);
 });

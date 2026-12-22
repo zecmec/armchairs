@@ -106,7 +106,7 @@ export function makeBuilder({ parent, shaded, grain, woodMap, wingback, changed,
     higher: () => { chosen.data.y = Math.min(3, chosen.data.y + GRID); }, lower: () => { chosen.data.y = Math.max(0, chosen.data.y - GRID); },
   };
   function act(id) {
-    if (id !== 'delete') sure = false; note = '';
+    if (id !== 'delete') sure = false; note = ''; if (sliding) stop(); if (id === 'remove') held = null;
     if (id === 'close') return api.toggle(false);
     if (id === 'back') { choose(null); return changed('note'); }
     if (id === 'undo') { const last = past.pop(); if (last && room) { const was = cleanRoom(JSON.parse(last)); Object.assign(room, was); show(room); save(); changed('look'); changed('things'); } return; }
@@ -121,15 +121,28 @@ export function makeBuilder({ parent, shaded, grain, woodMap, wingback, changed,
 
   // ---------- Moving things about ----------
   const hit = new THREE.Vector3(), best = new THREE.Vector3(), plane = new THREE.Plane(), UP = new THREE.Vector3(0, 1, 0), near = new THREE.Ray();
-  let held = null;
+  let held = null, sliding = null;
   function look(ray, far = 25) { // which thing a straight line meets first
     let found = null, least = far;
     for (const o of things) { near.copy(ray).applyMatrix4(o.inverse); if (!near.intersectBox(o.box, hit)) continue; hit.applyMatrix4(o.group.matrixWorld); const d = hit.distanceTo(ray.origin); if (d < least) { least = d; found = o; best.copy(hit); } }
     return found && { thing: found, at: best.clone(), far: least };
   }
-  function lift(o, ray) { const l = look(ray), y = l?.thing === o ? l.at.y - o.data.y : 0; choose(o); held = { o, y, dx: l ? o.data.x - l.at.x : 0, dz: l ? o.data.z - l.at.z : 0, before: JSON.stringify(room), moved: false }; }
+  function lift(o, ray) { if (sliding) stop(); const l = look(ray), y = l?.thing === o ? l.at.y - o.data.y : 0; choose(o); held = { o, y, dx: l ? o.data.x - l.at.x : 0, dz: l ? o.data.z - l.at.z : 0, before: JSON.stringify(room), moved: false, x: null, z: null, vx: 0, vz: 0, when: 0 }; }
+  const under = (o) => { let y = 0; for (const p of things) if (p !== o && p.space.max.y <= o.data.y + 0.03 && p.space.min.x < o.data.x && p.space.max.x > o.data.x && p.space.min.z < o.data.z && p.space.max.z > o.data.z) y = Math.max(y, p.space.max.y); return y; };
+  function stop() { // a thrown thing has come to rest
+    const { o, before } = sliding, d = o.data; sliding = null; if (o.recipe.kind !== 'seat') { d.x = snap(d.x); d.z = snap(d.z); } d.y = under(o); settle(o); past.push(before); done();
+  }
+  function tick(dt) { // slides a thrown thing along until it slows down or meets something
+    if (!sliding) return false; const { o } = sliding, d = o.data, x = d.x, z = d.z, k = Math.exp(-dt * 3.2);
+    const bump = () => api.fixed().some((b) => !sliding.touching.has(b) && b.max.y > d.y + 0.04 && b.intersectsBox(o.space)) || things.some((p) => p !== o && p.space.max.y > d.y + 0.04 && p.space.min.y < o.space.max.y - 0.04 && !sliding.touching.has(p) && p.space.intersectsBox(o.space));
+    d.x = clamp(x + sliding.vx * dt, -REACH, REACH); settle(o); if (bump()) { d.x = x; sliding.vx *= -0.25; }
+    d.z = clamp(z + sliding.vz * dt, -REACH, REACH); settle(o); if (bump()) { d.z = z; sliding.vz *= -0.25; }
+    if (Math.abs(d.x) >= REACH) sliding.vx *= -0.25; if (Math.abs(d.z) >= REACH) sliding.vz *= -0.25; sliding.vx *= k; sliding.vz *= k;
+    const floor = under(o); if (d.y > floor) { sliding.fall += 9.8 * dt; d.y = Math.max(floor, d.y - sliding.fall * dt); } else sliding.fall = 0;
+    settle(o); moved(); if (Math.hypot(sliding.vx, sliding.vz) < 0.06 && d.y <= floor) stop(); return true;
+  }
   function carry(ray) {
-    if (!held) return; const { o } = held, d = o.data; let y = null, x, z, least = 30;
+    if (!held) return; const now = performance.now(), dt = held.when ? Math.min(0.1, (now - held.when) / 1000) : 0; held.when = now; const { o } = held, d = o.data; let y = null, x, z, least = 30;
     for (const other of things) { // resting on top of, or beside, something else
       if (other === o || !ray.intersectBox(other.space, hit)) continue; const far = hit.distanceTo(ray.origin); if (far >= least) continue; least = far;
       const s = other.space, hx = (o.space.max.x - o.space.min.x) / 2, hz = (o.space.max.z - o.space.min.z) / 2;
@@ -137,29 +150,38 @@ export function makeBuilder({ parent, shaded, grain, woodMap, wingback, changed,
       else { y = s.min.y; const e = [[Math.abs(hit.x - s.max.x), s.max.x + hx, hit.z], [Math.abs(hit.x - s.min.x), s.min.x - hx, hit.z], [Math.abs(hit.z - s.max.z), hit.x, s.max.z + hz], [Math.abs(hit.z - s.min.z), hit.x, s.min.z - hz]].sort((a, b) => a[0] - b[0])[0]; x = e[1]; z = e[2]; }
     }
     plane.setFromNormalAndCoplanarPoint(UP, best.set(0, held.y, 0));
-    if (ray.intersectPlane(plane, hit) && hit.distanceTo(ray.origin) < least) { x = hit.x + held.dx; z = hit.z + held.dz; y = 0; }
+    // Pointing at or above the horizon sends it to the far end rather than nowhere.
+    const flat = Math.hypot(ray.direction.x, ray.direction.z) || 0.01, down = ray.origin.y - held.y, far = ray.direction.y < -0.001 && down > 0 ? Math.min(8, down / -ray.direction.y * flat) : 8;
+    if (Math.hypot(far, down) < least) { x = ray.origin.x + ray.direction.x / flat * far + held.dx; z = ray.origin.z + ray.direction.z / flat * far + held.dz; y = 0; }
     if (y === null || y > 3) return;
+    x = clamp(x, -REACH, REACH); z = clamp(z, -REACH, REACH); // smoothed, so that a shaky hand does not show
+    if (held.x === null) { held.x = d.x; held.z = d.z; }
+    if (dt) { const k = 1 - Math.exp(-dt * 25), px = held.x, pz = held.z, q = 1 - Math.exp(-dt * 14); held.x += (x - px) * k; held.z += (z - pz) * k; held.vx += ((held.x - px) / dt - held.vx) * q; held.vz += ((held.z - pz) / dt - held.vz) * q; if (y === 0) { x = held.x; z = held.z; } }
     const block = o.recipe.kind !== 'seat', nx = clamp(block ? snap(x) : x, -REACH, REACH), nz = clamp(block ? snap(z) : z, -REACH, REACH);
     if (Math.abs(nx - d.x) + Math.abs(nz - d.z) + Math.abs(y - d.y) < 0.004) return;
     d.x = nx; d.y = y; d.z = nz; held.moved = true; settle(o); moved();
   }
-  function release() { if (!held) return; const h = held; held = null; if (h.moved) { past.push(h.before); done(); } else changed('note'); }
+  function release() {
+    if (!held) return; const h = held, v = performance.now() - h.when < 120 ? Math.hypot(h.vx, h.vz) : 0; held = null; if (!open) chosen = null;
+    if (h.moved && v > 1.3) { const s = Math.min(1.4, 8 / v); sliding = { o: h.o, vx: h.vx * s, vz: h.vz * s, fall: 0, before: h.before, touching: new Set([...things.filter((p) => p !== h.o && p.space.intersectsBox(h.o.space)), ...api.fixed().filter((b) => b.intersectsBox(h.o.space))]) }; moved(); return; }
+    if (h.moved) { past.push(h.before); done(); } else changed('note'); }
 
   // ---------- What the toolkit shows ----------
   // The same list of buttons is drawn on the page and on the board in VR.
-  const TABS = [['seat', 'Seats'], ['block', 'Blocks'], ['made', 'My items'], ['cover', 'Leather'], ['room', 'Walls & light']];
+  const TABS = [['seat', 'Seats'], ['block', 'Blocks'], ['made', 'My items'], ['cover', 'Leather'], ['here', 'What’s here'], ['room', 'Room']];
   const swatches = (kind, from, on) => Object.entries(from).map(([k, v]) => ({ id: `${kind}:${k}`, group: { walls: 'Walls', floor: 'Floor', light: 'Light' }[kind], label: v.name, show: v.show, on: k === on }));
   function menu() {
     const r = room ?? api.plain(); let tiles, tools = [{ id: 'undo', label: 'Undo', off: !past.length }];
     if (chosen) {
       tiles = chosen.usesCover ? swatches('look', COVERS, chosen.data.look) : chosen.usesColour ? PAINTBOX.map((c) => ({ id: `look:${c}`, label: '', name: `Colour ${c}`, show: c, on: chosen.data.look === c })) : [];
-      tools = [['left', 'Turn left'], ['right', 'Turn right'], ['bigger', 'Bigger'], ['smaller', 'Smaller'], ['higher', 'Higher'], ['lower', 'Lower'], ['copy', 'Copy'], ...(chosen.seat || chosen.usesCover ? [] : [['join', 'Join']]), ['remove', 'Remove'], ['undo', 'Undo'], ['back', 'All items']].map(([id, label]) => ({ id, label, off: id === 'undo' && !past.length }));
+      tools = [['remove', 'Remove this'], ['left', 'Turn left'], ['right', 'Turn right'], ['bigger', 'Bigger'], ['smaller', 'Smaller'], ['higher', 'Higher'], ['lower', 'Lower'], ['copy', 'Copy'], ...(chosen.seat || chosen.usesCover ? [] : [['join', 'Join']]), ['undo', 'Undo'], ['back', 'All items']].map(([id, label]) => ({ id, label, off: id === 'undo' && !past.length }));
     } else if (tab === 'cover') tiles = swatches('cover', COVERS, r.cover);
     else if (tab === 'room') tiles = [...swatches('walls', WALLS, r.walls), ...swatches('floor', FLOORS, r.floor), ...swatches('light', LIGHTS, r.light)];
+    else if (tab === 'here') tiles = things.map((o, i) => ({ id: `pick:${i}`, label: o.recipe.name, picture: pictures.get(o.recipe.id) }));
     else tiles = all().filter((i) => i.kind === tab).map((i) => ({ id: `add:${i.id}`, label: i.name, picture: pictures.get(i.id) }));
-    if (!chosen && room) tools.push({ id: 'delete', label: sure ? 'Yes, delete it' : 'Delete room' });
+    if (!chosen && room && tab === 'room') tools.push({ id: 'delete', label: sure ? 'Yes, delete it all' : 'Delete whole room' });
     tools.push({ id: 'close', label: 'Done' });
-    const help = note || (chosen ? chosen.recipe.name : tab === 'made' && !tiles.length ? 'Choose a block that touches others, then Join. Your new item will appear here.' : tab === 'cover' ? 'For the two armchairs. Choose any other seat to change its own.' : tab === 'room' ? '' : 'Choose something to add. Drag it to move it.');
+    const help = note || (chosen ? `${chosen.recipe.name}. Hold and drag to move it, or flick to throw it.` : tab === 'here' ? (things.length ? 'Choose something to change or remove it.' : 'Nothing has been added yet.') : tab === 'made' && !tiles.length ? 'Choose a block that touches others, then Join. Your new item will appear here.' : tab === 'cover' ? 'For the two armchairs. Choose any other seat to change its own.' : tab === 'room' ? '' : 'Choose something to add.');
     return { title: room ? room.name : 'The construct', named: !!room, tabs: TABS.map(([id, label]) => ({ id: `tab:${id}`, label, on: !chosen && tab === id })), tiles, tools, help, count: things.length };
   }
   function press(id) {
@@ -167,16 +189,17 @@ export function makeBuilder({ parent, shaded, grain, woodMap, wingback, changed,
     if (!kind) return act(id); sure = false; note = '';
     if (kind === 'tab') { tab = what; choose(null); changed('note'); }
     else if (kind === 'add') place(what);
+    else if (kind === 'pick' && things[+what]) { choose(things[+what]); changed('note'); }
     else if (kind === 'look' && chosen) { remember(); chosen.data.look = what; if (chosen.cover) chosen.cover.set(what); else if (chosen.paint) { chosen.paint.color.set(what); lastColour = what; } done('note'); }
     else if (kind === 'cover') { api.choseCover(what); if ((room ?? api.plain()).cover !== what && own()) { remember(); room.cover = what; done('look'); } else changed('note'); }
     else if (['walls', 'floor', 'light'].includes(kind)) { if ((room ?? api.plain())[kind] !== what && own()) { remember(); room[kind] = what; done('look'); } else changed('note'); }
   }
 
   const api = {
-    startCover: () => 'red', plain: () => ({ cover: 'red', walls: 'none', floor: 'none', light: 'day' }), blocked: () => false, viewpoint: () => ({ x: 0, z: 1, facing: 0 }), choseCover: () => {},
+    startCover: () => 'red', plain: () => ({ cover: 'red', walls: 'none', floor: 'none', light: 'day' }), blocked: () => false, fixed: () => [], viewpoint: () => ({ x: 0, z: 1, facing: 0 }), choseCover: () => {},
     load: () => (ready ??= loadCatalogue().then((c) => { catalogue = c; }).catch((e) => { ready = null; throw e; })),
     async enter(id) { room = store.rooms.find((r) => r.id === id) ?? null; past = []; note = ''; sure = false; tab = 'seat'; show(null); const r = room; if (r) { await api.load(); if (room === r) { show(r); return true; } } return !!r; },
-    leave() { api.toggle(false); show(null); room = null; },
+    leave() { held = null; if (sliding) stop(); api.toggle(false); show(null); room = null; },
     toggle(on = !open) { if (on === open) return; open = on; release(); sure = false; note = ''; if (!on) chosen = null; mark(); changed('open'); if (on) api.load().then(() => changed('note'), () => { note = 'The toolkit could not be loaded. Please check the connection.'; changed('note'); }); },
     rename(name) { if (!room) return; room.name = name.replace(/[<>]/g, '').trim().slice(0, 24) || 'My room'; save(); changed('named'); },
     paintNext() { // makes one missing picture; true if it did
@@ -189,9 +212,9 @@ export function makeBuilder({ parent, shaded, grain, woodMap, wingback, changed,
       for (const o of things) { const s = o.space, m = 0.24; if (s.min.y > 1.5 || tall(o) < 0.06) continue; const a = p.x - s.min.x + m, b = s.max.x + m - p.x, c = p.z - s.min.z + m, d = s.max.z + m - p.z; if (a <= 0 || b <= 0 || c <= 0 || d <= 0) continue; const l = Math.min(a, b, c, d); if (l === a) p.x -= a; else if (l === b) p.x += b; else if (l === c) p.z -= c; else p.z += d; }
       return p;
     },
-    look, lift, carry, release, choose(o) { choose(o); changed('note'); }, menu, press,
+    look, lift, carry, release, tick, choose(o) { choose(o); changed('note'); }, menu, press,
     nudge(id) { if (chosen && ACTIONS[id]) { ACTIONS[id](); settle(chosen); if (held) held.moved = true; moved(); } },
-    get open() { return open; }, get room() { return room; }, get chosen() { return chosen; }, get holding() { return !!held; },
+    get open() { return open; }, get room() { return room; }, get chosen() { return chosen; }, get holding() { return !!held; }, get sliding() { return !!sliding; },
     get seats() { return things.filter((o) => o.seat); }, get things() { return things; }, get meshes() { return things.flatMap((o) => o.group.children); }, saved: () => canSave,
   };
   return api;
