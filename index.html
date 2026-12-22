@@ -1,16 +1,16 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-version="10">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- This rule makes the browser refuse to contact any other website from this page. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <title>Two Armchairs</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
-<script type="module" src="main.js"></script>
+<script type="module" src="start.js"></script>
 </head>
 <body>
 <canvas id="view" aria-label="Two vintage leather armchairs facing each other in an endless white space, with an old television"></canvas>
@@ -24,5 +24,6 @@
   </div>
   <p id="hint"></p>
 </div>
+<p id="version"></p>
 </body>
 </html>

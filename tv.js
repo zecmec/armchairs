@@ -264,7 +264,7 @@ function makeSpeaker() {
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return;
     ctx = new Ctx();
-    voice = new Audio('broadcast.m4a'); voice.preload = 'auto'; voice.loop = true;
+    voice = new Audio(`broadcast.m4a?v=${document.documentElement.dataset.version}`); voice.preload = 'auto'; voice.loop = true;
     const add = (node, set) => { for (const k in set) node[k].value !== undefined ? node[k].value = set[k] : node[k] = set[k]; return node; };
     const low = add(ctx.createBiquadFilter(), { frequency: 330, Q: 0.8 }); low.type = 'highpass';
     const body = add(ctx.createBiquadFilter(), { frequency: 1500, Q: 0.9, gain: 6 }); body.type = 'peaking';

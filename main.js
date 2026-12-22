@@ -451,12 +451,13 @@ function moveHands(dt) {
 
 // A short written welcome, shown until the first jump.
 const card = (() => {
-  const c = document.createElement('canvas'); c.width = 1024; c.height = 560;
+  const c = document.createElement('canvas'); c.width = 1024; c.height = 620;
   const g = c.getContext('2d');
   g.fillStyle = '#5a4a48'; g.textAlign = 'center'; g.font = '600 46px system-ui, sans-serif';
   ['Hold the trigger and point at the floor or a chair.', 'Let go to move there, or to sit down.', 'Push a thumbstick left or right to turn.', 'Press A or X to switch the chairs.', 'Squeeze the grip to hold the TV remote.', 'Trigger for sound, thumbstick for volume.'].forEach((t, i) => g.fillText(t, 512, 85 + i * 80, 1000));
+  g.font = "500 34px system-ui, sans-serif"; g.fillText(`Version ${document.documentElement.dataset.version}`, 512, 575);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 0.711), new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, toneMapped: false }));
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 0.787), new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, toneMapped: false }));
   m.visible = false; m.renderOrder = 6; scene.add(m);
   return m;
 })();

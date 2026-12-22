@@ -14,3 +14,4 @@ button { pointer-events: auto; min-height: 46px; padding: 0 24px; border-radius:
 .plain { background: #fff; color: #5c1216; }
 .plain:hover { background: #f8eeee; }
 button:focus-visible { outline: 3px solid #5c1216; outline-offset: 3px; }
+#version { position: fixed; right: max(12px, env(safe-area-inset-right)); top: max(8px, env(safe-area-inset-top)); margin: 0; font-size: 13px; color: #6b6361; pointer-events: none; }
