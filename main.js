@@ -4,6 +4,7 @@ import * as THREE from './lib/three.module.js';
 import { buildChair, bakeAmbient, bakeLamp, leatherGrain, zebraStripes, hideHair } from './chair.js';
 import { makeTelevision, KEYS as REMOTE_KEYS } from './tv.js';
 import { makeHands } from './hands.js';
+import { CHARACTERS, makeAvatar } from './avatars.js';
 import { LAMP, lampDirections, buildRoom, paintShadows, studioReflections } from './room.js';
 
 const STANDING_EYES = 1.62, SEATED_EYES = 1.17;
@@ -183,6 +184,52 @@ document.addEventListener('visibilitychange', () => { // hush when the page is p
   if (document.hidden && !inVR() && tv.playing) switchSound();
 });
 
+// ---------- Characters ----------
+// A stock character sits in whichever chair the visitor is not using.
+let character = null, chosen = -1;
+const made = new Map(), visitor = new THREE.Vector3();
+function seatCharacter() {
+  if (!character) return;
+  const c = seat === chairs[0] ? chairs[1] : chairs[0];
+  character.group.position.copy(c.group.position); character.group.quaternion.copy(c.group.quaternion);
+  character.group.updateMatrixWorld(true);
+}
+function nextCharacter() {
+  chosen = chosen + 1 >= CHARACTERS.length ? -1 : chosen + 1;
+  const who = CHARACTERS[chosen];
+  $('character').textContent = `Character: ${who ? who.name : 'none'}`;
+  setTimeout(() => { // let the button change first; a new character takes a moment to make
+    if (CHARACTERS[chosen] !== who) return;
+    if (character) scene.remove(character.group);
+    if (who && !made.has(who.id)) made.set(who.id, makeAvatar(who));
+    character = who ? made.get(who.id) : null;
+    if (character) scene.add(character.group);
+    seatCharacter(); wake(600);
+  }, 40);
+}
+$('character').onclick = nextCharacter;
+
+// ---------- The manifesto ----------
+// We link to it and never copy it. Nothing contacts the other site until someone chooses the link.
+const sign = (() => {
+  const c = document.createElement('canvas'); c.width = 768; c.height = 320;
+  const g = c.getContext('2d');
+  g.fillStyle = '#f4efe3'; g.fillRect(0, 0, 768, 320); g.strokeStyle = '#4e0d0f'; g.lineWidth = 10; g.strokeRect(16, 16, 736, 288);
+  g.fillStyle = '#4e0d0f'; g.textAlign = 'center';
+  g.font = '600 62px Georgia, serif'; g.fillText('Read the manifesto', 384, 145, 690);
+  g.font = '400 38px Georgia, serif'; g.fillText('opens on another website', 384, 222, 690);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  const card = new THREE.Mesh(new THREE.BoxGeometry(0.29, 0.121, 0.006), [0, 1, 2, 3, 4, 5].map((i) => new THREE.MeshStandardMaterial(i === 4 ? { map: t, roughness: 0.9 } : { color: 0xd8cfbd, roughness: 0.9 })));
+  card.position.set(0, tv.box.max.y + 0.055, -1.2); card.rotation.x = -0.2; scene.add(card);
+  return { card, box: new THREE.Box3(new THREE.Vector3(-0.17, tv.box.max.y - 0.005, -1.38), new THREE.Vector3(0.17, tv.box.max.y + 0.15, -1.08)) };
+})();
+function readManifesto() {
+  if (session) { // a headset cannot show another website inside the room, so step out first
+    session.addEventListener('end', () => setTimeout(() => { $('hint').textContent = 'Choose “Read A Cypherpunk’s Manifesto” below, then Enter VR to come back.'; $('read').focus(); }, 80), { once: true });
+    session.end();
+  } else window.open($('read').href, '_blank', 'noopener,noreferrer');
+}
+
 // ---------- Mouse, touch and keyboard ----------
 const me = { x: 0, z: 3.6, eyes: STANDING_EYES, yaw: 0, pitch: -0.16 };
 let seat = null, glide = null, awakeUntil = 0, owed = 0;
@@ -200,6 +247,7 @@ function glideTo(to) {
 }
 function sit(chair) {
   seat = chair; highlight(null); marker.visible = false;
+  seatCharacter();
   glideTo({ x: chair.head.x, z: chair.head.z, eyes: SEATED_EYES, yaw: chair.yaw, pitch: -0.1 });
   showButtons();
 }
@@ -235,6 +283,7 @@ function pick(e) {
   }
   localRay.copy(caster.ray).applyMatrix4(tvInverse);
   if (localRay.intersectBox(tv.box, hit) && hit.distanceTo(localRay.origin) < near) { near = hit.distanceTo(localRay.origin); best = { tv: true }; }
+  if (caster.ray.intersectBox(sign.box, hit) && hit.distanceTo(caster.ray.origin) < near + 0.3) best = { read: true };
   if (caster.ray.distanceToPoint(tv.remote.position) < 0.07 && tv.remote.position.distanceTo(caster.ray.origin) < near + 0.6) best = { tv: true, remote: true };
   if (best) return best;
   if (caster.ray.intersectPlane(ground, hit) && hit.distanceTo(caster.ray.origin) < 25) return { floor: hit.clone() };
@@ -244,7 +293,7 @@ function hover(e) {
   const p = pick(e);
   highlight(p?.chair ?? null);
   tv.pointAt(p?.tv && !p.remote); tv.glow(p?.remote ? 0.5 : 0);
-  canvas.classList.toggle('over-chair', !!(p?.chair || p?.tv));
+  canvas.classList.toggle('over-chair', !!(p?.chair || p?.tv || p?.read));
   marker.visible = !!p?.floor;
   if (p?.floor) marker.position.copy(pushOut(p.floor)).setY(0.004);
   wake();
@@ -290,7 +339,7 @@ const lift = (e) => {
   if (!fingers.size) canvas.classList.remove('dragging');
   if (e.type !== 'pointerup' || travelled >= 7 || multi || inVR()) return;
   const p = pick(e);
-  if (p?.tv) switchSound(); else if (p?.chair) sit(p.chair); else if (p?.floor) walkTo(p.floor);
+  if (p?.read) readManifesto(); else if (p?.tv) switchSound(); else if (p?.chair) sit(p.chair); else if (p?.floor) walkTo(p.floor);
 };
 canvas.addEventListener('pointerup', lift);
 canvas.addEventListener('pointercancel', lift);
@@ -308,6 +357,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'Digit1') sit(chairs[0]);
   if (e.code === 'Digit2') sit(chairs[1]);
   if (e.code === 'KeyZ' && !e.repeat) switchLeather();
+  if (e.code === 'KeyC' && !e.repeat) nextCharacter();
   if (e.code === 'KeyM' && !e.repeat) switchSound();
   if (e.code === 'Escape') standUp();
 });
@@ -354,6 +404,7 @@ function screenFrame(now, dt) {
   if (now < awakeUntil || owed > 0 || now - drawn > 31) {
     owed--; drawn = now;
     tv.update(now / 1000);
+    character?.update(now / 1000, camera.getWorldPosition(visitor), calm.matches);
     renderer.render(scene, camera);
     tv.speaker.listen(camera.getWorldPosition(ears), camera.getWorldQuaternion(earsTurn));
   }
@@ -479,6 +530,7 @@ function jumpTo(spot, chair) {
 }
 function land() {
   if (!target || jump) return;
+  if (target.read) { readManifesto(); return; }
   if (target.tv) { switchSound(); return; }
   if (target.chair) jumpTo(seatSpot(target.chair), target.chair);
   else jumpTo({ x: target.floor.x, z: target.floor.z }, null);
@@ -496,6 +548,7 @@ function aimArc(h) {
     at.copy(from).addScaledVector(dir, t); at.y -= 4.9 * t * t;
     path.push(at.x, at.y, at.z);
     for (const c of chairs) if (c !== seat && BOX.containsPoint(local.copy(at).applyMatrix4(c.inverse))) target = { chair: c };
+    if (!target && sign.box.containsPoint(at)) target = { read: true };
     if (!target && tv.box.containsPoint(local.copy(at).applyMatrix4(tvInverse))) target = { tv: true };
     if (!target && at.y <= 0) target = { floor: pushOut(at.clone().setY(0)) };
   }
@@ -571,7 +624,7 @@ function vrFrame(now, dt, frame) {
 
   if (jump) {
     const t = (now - jump.start) / 110;
-    if (t >= 1 && !jump.moved) { place(jump.spot); seat = jump.chair; jump.moved = true; }
+    if (t >= 1 && !jump.moved) { place(jump.spot); seat = jump.chair; seatCharacter(); jump.moved = true; }
     blink.material.opacity = clamp(t < 1 ? t : 2.2 - t, 0, 1);
     if (t > 2.2) jump = null;
   }
@@ -589,6 +642,7 @@ function vrFrame(now, dt, frame) {
     }
   }
   tv.update(now / 1000);
+  character?.update(now / 1000, at, calm.matches);
   tv.speaker.listen(at, quat.multiplyQuaternions(rig.quaternion, headTurn));
   renderer.render(scene, camera);
 }
