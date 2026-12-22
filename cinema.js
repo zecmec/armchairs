@@ -4,7 +4,8 @@ import * as THREE from './lib/three.module.js';
 import { FILMS } from './films.js';
 
 export const SCREEN = { w: 8, h: 4.5, y: 3.2, z: -7 };   // metres, in the construct
-const GLASS = { w: 0.488, h: 0.368, y: 0.664, z: -1.084 }; // just in front of the television's glass
+export const GLASS = { w: 0.488, h: 0.368, x: 0, y: 0.664, z: -1.084, turn: 0 }; // just in front of the television's glass, wherever that stands
+const PAGE = 12;                                          // films on one page of the menu
 const OPENING = 5.5, CLOSING = 3.6;                       // seconds
 const S = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const mix = (a, b, k) => a + (b - a) * k;
@@ -45,7 +46,7 @@ export function makeCinema(speaker, calm) {
   // ---------- The menu, and the buttons shown when a film is paused ----------
   const paper = document.createElement('canvas'); paper.width = 1280; paper.height = 720;
   const g = paper.getContext('2d'), sheet = new THREE.CanvasTexture(paper); sheet.colorSpace = THREE.NoColorSpace; sheet.anisotropy = 4; uniforms.menu.value = sheet;
-  let film = -1, hot = null, note = '', posters = null, places = [], drawn = '';
+  let film = -1, sheetNo = 0, hot = null, note = '', posters = null, places = [], drawn = '';
   const gold = '#e8c98a', cream = '#f3e6d0';
   function words(text, x, y, wide, font, colour) { g.font = font; g.fillStyle = colour; g.fillText(text, x, y, wide); }
   function button(id, text, x, y, w, h, size = 38) {
@@ -54,7 +55,7 @@ export function makeCinema(speaker, calm) {
     words(text, x, y + 2, w - 40, `600 ${size}px Georgia, serif`, cream);
   }
   function paint() {
-    const state = film < 0 ? 'menu' : video?.paused && started ? 'paused' : !uniforms.ready.value ? 'wait' : 'none', key = [state, hot, note, film, posters?.filter((p) => p && p.complete !== false).length, films.length].join();
+    const state = film < 0 ? 'menu' : video?.paused && started ? 'paused' : !uniforms.ready.value ? 'wait' : 'none', key = [state, hot, note, film, sheetNo, posters?.filter((p) => p && p.complete !== false).length, films.length].join();
     if (key === drawn) return; drawn = key; places = []; g.clearRect(0, 0, 1280, 720); g.textAlign = 'center'; g.textBaseline = 'middle';
     if (state === 'wait') { words(films[film].title, 640, 340, 1100, '600 60px Georgia, serif', cream); words('Loading…', 640, 420, 900, 'italic 34px Georgia, serif', gold); }
     if (state === 'paused') {
@@ -66,11 +67,11 @@ export function makeCinema(speaker, calm) {
       const back = g.createRadialGradient(640, 330, 60, 640, 330, 800); back.addColorStop(0, '#5a171b'); back.addColorStop(1, '#170607'); g.fillStyle = back; g.fillRect(0, 0, 1280, 720);
       words(note || (films.length ? 'Choose a film' : 'No films yet'), 640, 52, 680, '600 46px Georgia, serif', cream);
       if (!films.length) { words('Open the toolkit, choose Art & media, then Cinema,', 640, 330, 1100, '400 38px Georgia, serif', cream); words('to add films of your own.', 640, 385, 1100, '400 38px Georgia, serif', cream); }
-      const n = films.length, cols = n <= 1 ? 1 : n <= 4 ? 2 : n <= 6 ? 3 : n <= 8 ? 4 : 3, rows = Math.ceil(n / cols), tall = 610 / rows;
+      const many = films.length > PAGE, from = many ? sheetNo * PAGE : 0, n = Math.min(PAGE, films.length - from), cols = n <= 1 ? 1 : n <= 4 ? 2 : n <= 6 ? 3 : n === 9 ? 3 : 4, rows = Math.ceil(n / cols), tall = 610 / rows;
       const h = Math.min(tall - 76, (1200 / cols - 40) * 9 / 16), w = h * 16 / 9, pitch = Math.min(w + 130, 1200 / cols), size = cols > 2 ? 25 : 30;
-      button('close', 'Back to the TV', 1125, 50, 250, 60, 26);
-      films.forEach((f, i) => {
-        const row = Math.floor(i / cols), inRow = Math.min(cols, n - row * cols), x = 640 + (i % cols - (inRow - 1) / 2) * pitch, y = 96 + row * tall + Math.max(0, tall - h - 100) / 2, on = hot === i, p = posters?.[i];
+      button('close', 'Back to the TV', 1125, 50, 250, 60, 26); if (many) button('more', 'More films', 155, 50, 250, 60, 26);
+      films.slice(from, from + n).forEach((f, slot) => {
+        const i = from + slot, row = Math.floor(slot / cols), inRow = Math.min(cols, n - row * cols), x = 640 + (slot % cols - (inRow - 1) / 2) * pitch, y = 96 + row * tall + Math.max(0, tall - h - 100) / 2, on = hot === i, p = posters?.[i];
         places.push({ id: i, x: x - w / 2 - 15, y: y - 6, w: w + 30, h: h + 70 });
         g.fillStyle = '#0b0404'; g.fillRect(x - w / 2, y, w, h);
         const pw = p?.naturalWidth ?? p?.width; if (pw && p.complete !== false) { const ph = p.naturalHeight ?? p.height, k = Math.min(w / pw, h / ph); g.drawImage(p, x - pw * k / 2, y + (h - ph * k) / 2, pw * k, ph * k); }
@@ -137,13 +138,13 @@ export function makeCinema(speaker, calm) {
     begin() { if (api.showing) return; prepare(); going = 1; if (!t) { muted = false; choose(-1); } },
     next() { if (api.wide < 0.9 || going < 0) return; if (films.length) choose((film + 1) % films.length); },
     // Which films this room shows, and how much space there is: a room with walls has a smaller screen.
-    setFilms(list) { films = list; drawn = ''; if (video) { if (api.active) choose(-1); getPosters(); } },
+    setFilms(list) { films = list; sheetNo = 0; drawn = ''; if (video) { if (api.active) choose(-1); getPosters(); } },
     fit(walled) { Object.assign(SCREEN, walled ? { w: 5.2, h: 2.925, y: 1.72, z: -4.88 } : { w: 8, h: 4.5, y: 3.2, z: -7 }); for (const [p, side] of panners) if (p.positionX) { p.positionX.value = side * SCREEN.w * 0.45; p.positionZ.value = SCREEN.z; } },
     // Pointing at the screen, and pressing on it. uv: where on the screen, 0 to 1. Returns true when a button is under the pointer.
     point(uv) { const was = hot; hot = uv ? find(uv) : null; if (hot !== was) paint(); return hot !== null; },
     press(uv) {
       if (going < 0) return; const id = find(uv);
-      if (id === 'menu') choose(-1); else if (id === 'close') api.close?.(); else if (id === 'next') api.next(); else if (id !== null) choose(id); else api.pause();
+      if (id === 'menu') choose(-1); else if (id === 'more') { sheetNo = (sheetNo + 1) % Math.ceil(films.length / PAGE); paint(); } else if (id === 'close') api.close?.(); else if (id === 'next') api.next(); else if (id !== null) choose(id); else api.pause();
     },
 
     finish() { if (t > 0) going = -1; },
@@ -179,7 +180,7 @@ export function makeCinema(speaker, calm) {
     // Up and out of the cabinet first, then away and larger.
     const lift = S(0, 0.35, k), far = S(0.2, 1, k), w = mix(mix(GLASS.w, 1.1, lift), SCREEN.w, far), shape = mix(GLASS.w / GLASS.h, SCREEN.w / SCREEN.h, lift);
     mesh.scale.set(w, w / shape, 1); uniforms.shape.value = shape;
-    mesh.position.set(0, mix(mix(GLASS.y, 1.75, lift), SCREEN.y, far), mix(GLASS.z, SCREEN.z, far));
+    mesh.rotation.y = GLASS.turn * (1 - S(0, 0.6, k)); mesh.position.set(GLASS.x * (1 - far), mix(mix(GLASS.y, 1.75, lift), SCREEN.y, far), mix(GLASS.z, SCREEN.z, far));
   }
   return api;
 }

@@ -4,9 +4,11 @@ import { COVERS, Cover } from './covers.js';
 import { files } from './files.js';
 import { ART, hang, plate } from './pictures.js';
 import { disc } from './jukebox.js';
+import { makePlayer, shapesFor, faceHit, bubble } from './models.js';
 import { SONGS, PICTURES, SONG_SHELVES, PICTURE_SHELVES, stockSong } from './stock.js';
 import { PICTURE_FOLDER } from './places.js';
 import { WALLS, FLOORS, LIGHTS, HALF, HEIGHT } from './surroundings.js';
+import { ROOMS } from './rooms.js';
 import { cleanSettings, change, choices, summary, NOT_YET } from './settings.js';
 import { checkItem, itemShapes, loadCatalogue, turnOf, MOST_PARTS } from './items.js';
 
@@ -15,36 +17,47 @@ export const PAINTBOX = ['#f2efe8', '#a9a49c', '#2b2a2a', '#8c1f24', '#c9702e', 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v)), copy = (o) => JSON.parse(JSON.stringify(o));
 
 // ---------- What is remembered ----------
-const store = { rooms: [], made: [], dressing: 'zebra' };
+const store = { rooms: [], made: [], dressing: 'zebra', lounge: null };
+// The two armchairs and the television that every room starts with. They can be moved or taken away.
+const KIT = { left: { x: -1.15, z: 0, turn: Math.PI / 2 }, right: { x: 1.15, z: 0, turn: -Math.PI / 2 }, tv: { x: 0, z: -1.3, turn: 0 } };
+const KIT_NAMES = { left: 'Left armchair', right: 'Right armchair', tv: 'Television' };
+function cleanKit(kit) {
+  const out = {}; for (const [k, d] of Object.entries(KIT)) { const v = kit?.[k] ?? d, num = (a, or) => (Number.isFinite(+a) ? +a : or); out[k] = { x: clamp(num(v.x, d.x), -REACH, REACH), y: clamp(num(v.y, 0), 0, 3), z: clamp(num(v.z, d.z), -REACH, REACH), turn: num(v.turn, d.turn), size: 1, gone: v.gone === true }; } return out;
+}
 const pick = (v, from, or) => (Object.hasOwn(from, v) ? v : or);
 function cleanRoom(r) {
-  return { id: String(r.id).replace(/[^a-z0-9-]/g, '').slice(0, 40), name: String(r.name ?? 'My room').slice(0, 24), cover: pick(r.cover, COVERS, 'red'), walls: pick(r.walls, WALLS, 'none'), floor: pick(r.floor, FLOORS, 'none'), light: pick(r.light, LIGHTS, 'day'), settings: cleanSettings(r.settings), cinema: r.cinema === true,
+  return { id: String(r.id).replace(/[^a-z0-9-]/g, '').slice(0, 40), name: String(r.name ?? 'My room').slice(0, 24), cover: pick(r.cover, COVERS, 'red'), walls: pick(r.walls, WALLS, 'none'), floor: pick(r.floor, FLOORS, 'none'), light: pick(r.light, LIGHTS, 'day'), settings: cleanSettings(r.settings), cinema: r.cinema === true, kit: cleanKit(r.kit),
     things: (Array.isArray(r.things) ? r.things : []).slice(0, MOST_THINGS).map((t) => ({ item: String(t.item), x: +t.x || 0, y: clamp(+t.y || 0, 0, 4), z: +t.z || 0, turn: +t.turn || 0, size: clamp(+t.size || 1, 0.25, 4), look: typeof t.look === 'string' ? t.look : '' })) };
 }
 try {
   const s = JSON.parse(localStorage.getItem(KEY) ?? '{}');
   for (const r of s.rooms ?? []) try { const room = cleanRoom(r); if (room.id && store.rooms.length < MOST_ROOMS) store.rooms.push(room); } catch { /* skip a damaged one */ }
   store.dressing = pick(s.dressing, COVERS, 'zebra');
+  if (s.lounge) { store.lounge = { ...cleanRoom(s.lounge), id: 'lounge', changed: true }; }
   for (const m of s.made ?? []) try { store.made.push(checkItem(m)); } catch { /* skip a damaged one */ }
 } catch { /* a private window, or nothing saved yet */ }
 let canSave = true;
-export function save() { try { localStorage.setItem(KEY, JSON.stringify(store)); canSave = true; } catch { canSave = false; } }
+export function save() { try { localStorage.setItem(KEY, JSON.stringify({ ...store, lounge: store.lounge?.changed ? store.lounge : null })); canSave = true; } catch { canSave = false; } }
 export const memory = store;
+export const freshLounge = () => (store.lounge = { ...cleanRoom({ ...ROOMS.lounge, name: 'The Zebra Lounge' }), id: 'lounge' });
+export const roomOf = (id) => (id === 'lounge' ? store.lounge ?? freshLounge() : store.rooms.find((r) => r.id === id));
 
-export function makeBuilder({ parent, shaded, grain, woodMap, wingback, jukebox, changed, moved, portrait }) {
+// kit: the original pieces, each with its group, its box, and `moved`, which is told when it has been put somewhere else
+export function makeBuilder({ parent, shaded, grain, woodMap, wingback, jukebox, changed, moved, portrait, kit }) {
   let catalogue = [], ready = null, room = null, things = [], chosen = null, tab = 'seat', open = false, note = '', sure = false, past = [], page = 0;
   const cache = new Map(), pictures = new Map(), all = () => [...catalogue, ...store.made], find = (id) => all().find((i) => i.id === id);
   const wood = shaded({ map: woodMap, color: 0x93401f, roughness: 0.4 }), brass = shaded({ color: 0xb08d55, roughness: 0.3, metalness: 1 }), glow = new THREE.MeshBasicMaterial({ color: 0xffe2ad, toneMapped: false });
   const leatherFor = (cover) => { const m = shaded({ roughness: 0.42, normalMap: grain, normalScale: new THREE.Vector2(0.55, 0.55) }, true, cover); m.emissive.set(0x4a443c); m.emissiveIntensity = 0; return m; };
   const outline = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), new THREE.LineBasicMaterial({ color: 0xb3262e, toneMapped: false, depthTest: false })); outline.visible = false; outline.renderOrder = 7; parent.add(outline);
 
-  const shapesOf = (recipe) => { if (!cache.has(recipe.id)) cache.set(recipe.id, recipe.parts[0].shape === 'wingback' ? wingback : itemShapes(recipe)); return cache.get(recipe.id); };
+  const shapesOf = (recipe) => { if (recipe.player) return shapesFor(recipe.player, shaded).map(([g]) => g); if (!cache.has(recipe.id)) cache.set(recipe.id, recipe.parts[0].shape === 'wingback' ? wingback : itemShapes(recipe)); return cache.get(recipe.id); };
   function dress(recipe, look) { // the meshes of one item, in its own cover or colour
+    if (recipe.player) { const player = makePlayer(recipe.player, shaded, jukebox.material(recipe.player)); return { group: player.group, cover: null, leather: null, paint: null, usesCover: false, usesColour: false, screen: player.screen, player }; }
     const group = new THREE.Group(), g = shapesOf(recipe), usesCover = !!g[0], usesColour = !!g[3], cover = usesCover ? new Cover(look) : null;
     const leather = cover && leatherFor(cover), paint = usesColour && shaded({ vertexColors: true, roughness: 0.62, color: /^#/.test(look) ? look : recipe.kind === 'made' ? '#ffffff' : PAINTBOX[0] });
     [leather, wood, brass, paint, glow].forEach((m, i) => { if (g[i]) group.add(new THREE.Mesh(g[i], m)); });
     let screen = null;
-    if (recipe.does) { screen = recipe.does === 'jukebox' ? new THREE.Mesh(new THREE.PlaneGeometry(1, 1), jukebox.material) : plate(); screen.userData.flat = true; screen.scale.set(...recipe.screen.size, 1); screen.position.fromArray(recipe.screen.at); group.add(screen); }
+    if (recipe.does) { screen = plate(); screen.userData.flat = true; screen.scale.set(...recipe.screen.size, 1); screen.position.fromArray(recipe.screen.at); group.add(screen); }
     return { group, cover, leather, paint, usesCover, usesColour, screen };
   }
   const local = new THREE.Box3(), size = new THREE.Vector3(), middle = new THREE.Vector3();
@@ -52,18 +65,25 @@ export function makeBuilder({ parent, shaded, grain, woodMap, wingback, jukebox,
     const d = o.data; o.group.position.set(d.x, d.y, d.z); o.group.rotation.y = d.turn; o.group.scale.setScalar(d.size); o.group.updateMatrixWorld(true);
     o.inverse.copy(o.group.matrixWorld).invert(); o.space.copy(o.box).applyMatrix4(o.group.matrixWorld);
     if (o.seat) { const s = o.recipe.seat, h = o.head.set(s.at[0], 0, s.at[1]).applyMatrix4(o.group.matrixWorld); h.y = 0; o.yaw = d.turn + Math.PI; o.eyes = d.y + s.eyes * (0.4 + 0.6 * d.size); o.front.set(h.x + Math.sin(d.turn) * 0.95, 0, h.z + Math.cos(d.turn) * 0.95); }
-    if (o === chosen) mark();
+    if (o.kit) kit[o.kit].moved(d); if (o === chosen) mark();
   }
+
+  function addKit(key, data) { // an original piece: it is already in the room, so it is only shown and put in its place
+    const { group, box } = kit[key], o = { data, kit: key, group, recipe: { id: `kit-${key}`, name: KIT_NAMES[key], kind: 'kit', parts: [] }, inverse: new THREE.Matrix4(), space: new THREE.Box3(), box: box.clone(), hung: false, seat: false };
+    group.visible = !data.gone; if (data.gone) { kit[key].moved(data); return null; } things.push(o); settle(o); return o;
+  }
+  function showKit(k) { things = things.filter((o) => !o.kit); const all = k ?? cleanKit(); for (const key in KIT) addKit(key, all[key]); }
   function mark() { outline.visible = open && !!chosen; if (!outline.visible) return; chosen.box.getSize(size); chosen.box.getCenter(middle); outline.scale.copy(size).multiplyScalar(chosen.data.size * 1.02); outline.position.copy(middle).applyMatrix4(chosen.group.matrixWorld); outline.rotation.y = chosen.data.turn; }
   function add(data) {
     const recipe = find(data.item); if (!recipe) return null;
     const o = { data, recipe, ...dress(recipe, data.look), inverse: new THREE.Matrix4(), space: new THREE.Box3(), box: new THREE.Box3(), hung: !!recipe.hang, does: recipe.does, seat: !!recipe.seat, head: new THREE.Vector3(), front: new THREE.Vector3(), yaw: 0, eyes: 1.17 };
-    for (const m of o.group.children) { if (m === o.screen) continue; m.geometry.boundingBox ?? m.geometry.computeBoundingBox(); o.box.union(m.geometry.boundingBox); }
+    if (o.player) o.box.copy(o.player.box); else for (const m of o.group.children) { if (m === o.screen) continue; m.geometry.boundingBox ?? m.geometry.computeBoundingBox(); o.box.union(m.geometry.boundingBox); }
     parent.add(o.group); things.push(o); settle(o); return o;
   }
   const isJuke = (o) => o?.does === 'jukebox', standing = () => things.filter((o) => !o.hung), walled = () => (room?.walls ?? 'none') !== 'none';
-  function drop(o) { parent.remove(o.group); o.leather?.dispose(); if (o.paint) o.paint.dispose(); if (o.screen) { o.screen.geometry.dispose(); if (!isJuke(o)) o.screen.material.dispose(); } things = things.filter((t) => t !== o); }
-  function show(r) { while (things.length) drop(things[0]); chosen = null; for (const d of r?.things ?? []) add(d); if (r) r.things = things.map((o) => o.data); mark(); }
+  function drop(o) { if (o.kit) { o.group.visible = false; kit[o.kit].moved(o.data); things = things.filter((t) => t !== o); return; } parent.remove(o.group); o.leather?.dispose(); if (o.paint) o.paint.dispose(); if (o.screen) { o.screen.geometry.dispose(); if (!isJuke(o)) o.screen.material.dispose(); } things = things.filter((t) => t !== o); }
+  const added = () => things.filter((o) => !o.kit);
+  function show(r) { for (const o of added()) drop(o); chosen = null; showKit(r?.kit); for (const d of r?.things ?? []) add(d); if (r) r.things = added().map((o) => o.data); mark(); }
 
   // ---------- Changes ----------
   // The plain construct always stays plain: the first change there starts a room of your own.
@@ -71,11 +91,11 @@ export function makeBuilder({ parent, shaded, grain, woodMap, wingback, jukebox,
     if (room) return true;
     if (store.rooms.length >= MOST_ROOMS) { note = 'You already have two rooms. Go into one to change it, or delete one first.'; changed('note'); return false; }
     const n = store.rooms.some((r) => r.name === 'My room') ? 'My second room' : 'My room';
-    room = cleanRoom({ id: 'own-' + Date.now().toString(36), name: n, cover: api.startCover(), things: [] }); store.rooms.push(room); past = [];
-    note = `This is now “${n}”. It has its own door in the dressing room.`; changed('new'); return true;
+    room = cleanRoom({ id: 'own-' + Date.now().toString(36), name: n, cover: api.startCover(), things: [] }); store.rooms.push(room); past = []; for (const o of things) if (o.kit) room.kit[o.kit] = o.data;
+    note = `This is now “${n}”. It has its own door in The Wood between the Worlds.`; changed('new'); return true;
   }
   const remember = () => { past.push(JSON.stringify(room)); if (past.length > 40) past.shift(); };
-  function done(what = 'things') { room.things = things.map((o) => o.data); save(); if (!canSave) note = 'This browser will not let the page save. Your room will be lost when you close it.'; changed(what); }
+  function done(what = 'things') { room.things = added().map((o) => o.data); for (const o of things) if (o.kit) room.kit[o.kit] = o.data; if (room.id === 'lounge') room.changed = true; save(); if (!canSave) note = 'This browser will not let the page save. Your room will be lost when you close it.'; changed(what); }
   const tall = (o) => o.space.max.y - o.space.min.y;
   function freeSpot(at, me) { // near where you are looking, but not inside something else
     const w = (me.space.max.x - me.space.min.x) / 2 + 0.08, h = (me.space.max.z - me.space.min.z) / 2 + 0.08, others = standing().filter((o) => o !== me);
@@ -84,8 +104,8 @@ export function makeBuilder({ parent, shaded, grain, woodMap, wingback, jukebox,
     return p;
   }
   // Small headsets can only draw so much at once.
-  const detail = (o) => o.group.children.reduce((s, m) => s + m.geometry.index.count / 3, 0);
-  function full(extra) { if (things.length < MOST_THINGS && things.reduce((s, o) => s + detail(o), 0) + extra <= MOST_DETAIL) return false; note = 'This room is full for now, so that it stays smooth in the headset. Remove something to make space.'; changed('note'); return true; }
+  const detail = (o) => o.kit ? 0 : o.group.children.reduce((s, m) => s + m.geometry.index.count / 3, 0);
+  function full(extra) { if (added().length < MOST_THINGS && things.reduce((s, o) => s + detail(o), 0) + extra <= MOST_DETAIL) return false; note = 'This room is full for now, so that it stays smooth in the headset. Remove something to make space.'; changed('note'); return true; }
   const snap = (v) => Math.round(v / GRID) * GRID;
   function place(id) {
     const recipe = find(id); if (!recipe || !own()) return;
@@ -105,7 +125,7 @@ export function makeBuilder({ parent, shaded, grain, woodMap, wingback, jukebox,
       const x = ray.origin.x + ray.direction.x * far, z = ray.origin.z + ray.direction.z * far, along = clamp(x * nz - z * nx, w - HALF, HALF - w);
       best = { x: along * nz - nx * (HALF - 0.004), z: -along * nx - nz * (HALF - 0.004), y: clamp(ray.origin.y + ray.direction.y * far, h + 0.04, HEIGHT - h - 0.04), turn, wall: true };
     }
-    for (const p of things) { if (p === o || p.hung || p.seat || p.does) continue; flatRay.copy(ray).applyMatrix4(p.inverse); if (!flatRay.intersectBox(p.box, hit)) continue;
+    for (const p of things) { if (p === o || p.hung || p.seat || p.does || p.kit) continue; flatRay.copy(ray).applyMatrix4(p.inverse); if (!flatRay.intersectBox(p.box, hit)) continue;
       const lx = hit.x, lz = hit.z, b = p.box, side = [[b.max.z - lz, 0], [lx - b.min.x, -Math.PI / 2], [lz - b.min.z, Math.PI], [b.max.x - lx, Math.PI / 2]].sort((a, c) => a[0] - c[0])[0]; if (side[0] > 0.002) continue;
       hit.applyMatrix4(p.group.matrixWorld); const far = hit.distanceTo(ray.origin); if (far >= least) continue; least = far; const turn = p.data.turn + side[1]; best = { x: hit.x + Math.sin(turn) * 0.004, y: hit.y, z: hit.z + Math.cos(turn) * 0.004, turn }; }
     return best;
@@ -125,7 +145,7 @@ export function makeBuilder({ parent, shaded, grain, woodMap, wingback, jukebox,
   }
   let lastColour = PAINTBOX[0];
   function join() { // the chosen block and everything touching it become one new item
-    const all = things.filter((o) => !o.seat && !o.usesCover && !o.does), group = [chosen], near = (a, b) => a.space.clone().expandByScalar(0.02).intersectsBox(b.space);
+    const all = things.filter((o) => !o.seat && !o.usesCover && !o.does && !o.kit), group = [chosen], near = (a, b) => a.space.clone().expandByScalar(0.02).intersectsBox(b.space);
     if (!all.includes(chosen)) { note = 'Only blocks can be joined.'; return changed('note'); }
     for (let i = 0; i < group.length; i++) for (const o of all) if (!group.includes(o) && near(group[i], o)) group.push(o);
     if (group.length < 2) { note = 'Put some blocks so that they touch, then choose Join.'; return changed('note'); }
@@ -148,7 +168,8 @@ export function makeBuilder({ parent, shaded, grain, woodMap, wingback, jukebox,
     if (id !== 'delete' && id !== 'forget') sure = false; note = ''; if (sliding) stop(); if (id === 'remove') held = null;
     if (id === 'close') return api.toggle(false);
     if (id === 'back') { if (tab === 'cinema') tab = 'media'; choose(null); return changed('note'); }
-    if (id === 'undo') { const last = past.pop(); if (last && room) { const was = cleanRoom(JSON.parse(last)); Object.assign(room, was); show(room); save(); changed('look'); changed('things'); } return; }
+    if (id === 'undo') { const last = past.pop(); if (last && room) { const was = cleanRoom(JSON.parse(last)); Object.assign(room, was); show(room); if (room.id === 'lounge') room.changed = true; save(); changed('look'); changed('things'); } return; }
+    if (id === 'delete' && room?.id === 'lounge') { if (!sure) { sure = true; note = 'Put the Zebra Lounge back as it was at the start? Everything you changed here will be lost.'; return changed('note'); } sure = false; past = []; room = freshLounge(); show(room); save(); note = 'The Zebra Lounge is back as it was.'; changed('look'); return changed('things'); }
     if (id === 'delete') { if (!room) return; if (!sure) { sure = true; note = `Delete “${room.name}” and everything in it? This cannot be undone.`; return changed('note'); } const r = room; sure = false; store.rooms = store.rooms.filter((o) => o !== r); show(null); room = null; past = []; save(); return changed('deleted'); }
     if (id.startsWith('files-')) { const kind = id.slice(6); if (api.inVR()) { note = `Leave VR to add your ${kind}s: the headset has to show you its own list of files.`; return changed('note'); } return api.askFiles(kind); }
     if (id === 'forget') return forget();
@@ -156,8 +177,10 @@ export function makeBuilder({ parent, shaded, grain, woodMap, wingback, jukebox,
     if (id === 'watch') return api.watch();
     if (!chosen) return;
     if (id === 'join') return join();
+    if (chosen.kit && ['copy', 'bigger', 'smaller'].includes(id)) return;
     if (id === 'copy') { if (full(detail(chosen))) return; remember(); const d = copy(chosen.data); if (chosen.hung) { const w = span(chosen, 'x') * 2 + 0.08; d.x += Math.cos(d.turn) * w; d.z -= Math.sin(d.turn) * w; } else d.x = clamp(d.x + snap(Math.max(GRID, chosen.space.max.x - chosen.space.min.x)), -REACH, REACH); choose(add(d)); return done(); }
-    if (id === 'remove') { remember(); const o = chosen; chosen = null; drop(o); mark(); return done(); }
+    if ((id === 'remove' || ACTIONS[id]) && !own()) return; // moving an original piece in the plain construct starts a room of your own
+    if (id === 'remove') { remember(); const o = chosen; chosen = null; if (o.kit) o.data.gone = true; drop(o); mark(); return done(); }
     if (ACTIONS[id]) { remember(); ACTIONS[id](); settle(chosen); done(); }
   }
   // ---------- Your own files ----------
@@ -180,15 +203,15 @@ export function makeBuilder({ parent, shaded, grain, woodMap, wingback, jukebox,
   // ---------- Moving things about ----------
   const hit = new THREE.Vector3(), best = new THREE.Vector3(), plane = new THREE.Plane(), UP = new THREE.Vector3(0, 1, 0), near = new THREE.Ray();
   let held = null, sliding = null;
-  function look(ray, far = 25) { // which thing a straight line meets first
+  function look(ray, far = 25, withKit = open) { // which thing a straight line meets first. The original pieces only answer while the toolkit is open
     let found = null, least = far;
-    for (const o of things) { near.copy(ray).applyMatrix4(o.inverse); if (!near.intersectBox(o.box, hit)) continue; hit.applyMatrix4(o.group.matrixWorld); const d = hit.distanceTo(ray.origin); if (d < least) { least = d; found = o; best.copy(hit); } }
+    for (const o of things) { if (o.kit && !withKit) continue; near.copy(ray).applyMatrix4(o.inverse); if (!near.intersectBox(o.box, hit)) continue; hit.applyMatrix4(o.group.matrixWorld); const d = hit.distanceTo(ray.origin); if (d < least) { least = d; found = o; best.copy(hit); } }
     return found && { thing: found, at: best.clone(), far: least };
   }
   function lift(o, ray) { if (sliding) stop(); const l = look(ray), y = l?.thing === o ? l.at.y - o.data.y : 0; choose(o); held = { o, y, dx: l ? o.data.x - l.at.x : 0, dz: l ? o.data.z - l.at.z : 0, before: JSON.stringify(room), moved: false, side: o.hung && l?.thing === o ? (l.at.x - o.data.x) * Math.cos(o.data.turn) - (l.at.z - o.data.z) * Math.sin(o.data.turn) : 0, up: o.hung ? y : 0, far: l ? Math.max(0.6, Math.hypot(l.at.x - ray.origin.x, l.at.z - ray.origin.z)) : 2, x: null, z: null, vx: 0, vz: 0, when: 0 }; }
   const under = (o) => { let y = 0; for (const p of standing()) if (p !== o && p.space.max.y <= o.data.y + 0.03 && p.space.min.x < o.data.x && p.space.max.x > o.data.x && p.space.min.z < o.data.z && p.space.max.z > o.data.z) y = Math.max(y, p.space.max.y); return y; };
   function stop() { // a thrown thing has come to rest
-    const { o, before } = sliding, d = o.data; sliding = null; if (o.recipe.kind !== 'seat') { d.x = snap(d.x); d.z = snap(d.z); } d.y = under(o); settle(o); past.push(before); done();
+    const { o, before } = sliding, d = o.data; sliding = null; if (o.recipe.kind !== 'seat' && !o.kit) { d.x = snap(d.x); d.z = snap(d.z); } d.y = under(o); settle(o); past.push(before); done();
   }
   function tick(dt) { // slides a thrown thing along until it slows down or meets something
     if (!sliding) return false; const { o } = sliding, d = o.data, x = d.x, z = d.z, k = Math.exp(-dt * 3.2);
@@ -215,8 +238,9 @@ export function makeBuilder({ parent, shaded, grain, woodMap, wingback, jukebox,
     x = clamp(x, -REACH, REACH); z = clamp(z, -REACH, REACH); // smoothed, so that a shaky hand does not show
     if (held.x === null) { held.x = d.x; held.z = d.z; }
     if (dt) { const k = 1 - Math.exp(-dt * 25), px = held.x, pz = held.z, q = 1 - Math.exp(-dt * 14); held.x += (x - px) * k; held.z += (z - pz) * k; held.vx += ((held.x - px) / dt - held.vx) * q; held.vz += ((held.z - pz) / dt - held.vz) * q; if (y === 0) { x = held.x; z = held.z; } }
-    const block = o.recipe.kind !== 'seat', nx = clamp(block ? snap(x) : x, -REACH, REACH), nz = clamp(block ? snap(z) : z, -REACH, REACH);
+    const block = o.recipe.kind !== 'seat' && !o.kit, nx = clamp(block ? snap(x) : x, -REACH, REACH), nz = clamp(block ? snap(z) : z, -REACH, REACH);
     if (Math.abs(nx - d.x) + Math.abs(nz - d.z) + Math.abs(y - d.y) < 0.004) return;
+    if (!room) { if (!own()) { held = null; return; } held.before = JSON.stringify(room); }
     d.x = nx; d.y = y; d.z = nz; held.moved = true; settle(o); moved();
   }
   function release() {
@@ -239,12 +263,16 @@ export function makeBuilder({ parent, shaded, grain, woodMap, wingback, jukebox,
     const r = room ?? api.plain(); let tiles, tools = [{ id: 'undo', label: 'Undo', off: !past.length }];
     const own = (kind, on, id = 'use') => files.list(kind).map((f) => ({ id: `${id}:${f.id}`, label: f.name.length > 26 ? f.name.slice(0, 25) + '…' : f.name, name: f.name, picture: kind === 'song' ? disc(f) : f.picture, on: on === f.id }));
     const forgetTool = (word) => (current() ? [['forget', sure === current().id ? "Yes, delete" : `Delete this ${word}`]] : []), plainTools = (l) => l.map(([id, label]) => ({ id, label, off: id === 'undo' && !past.length }));
-    if (chosen?.does === 'picture') {
+    const missing = (keys) => keys.filter((k) => r.kit?.[k].gone).map((k) => ({ id: `kit:${k}`, label: `Put back the ${KIT_NAMES[k].toLowerCase()}`, picture: kitPicture(k) }));
+    if (chosen?.kit) {
+      const chair = chosen.kit !== 'tv'; tiles = chair ? swatches('cover', COVERS, r.cover) : [];
+      tools = plainTools([['remove', 'Remove this'], ['left', 'Turn left'], ['right', 'Turn right'], ...(chair ? [] : [['higher', 'Higher'], ['lower', 'Lower']]), ['undo', 'Undo'], ['back', 'All items']]);
+    } else if (chosen?.does === 'picture') {
       const look = chosen.data.look, s = picShelf(); tiles = s !== 'mine' ? [{ id: `use:tour:${s}`, label: 'Change through these', picture: several(s), on: look === `tour:${s}` }, ...onShelf(s).map((k) => ({ id: `use:art:${k}`, label: PICTURES[k].name, picture: small(k), on: look === `art:${k}` }))] : [...(files.list('photo').length > 1 ? [{ id: 'use:all', label: 'Change through all', picture: many(), on: look === 'all' }] : []), ...own('photo', shownPhoto()), ...Object.entries(ART).map(([k, a]) => ({ id: `use:art:${k}`, label: a.name, picture: small(k), on: look === `art:${k}` }))];
       tools = plainTools([['files-photo', 'Add photos'], ['remove', 'Remove this'], ['bigger', 'Bigger'], ['smaller', 'Smaller'], ...(walled() ? [] : [['nearer', 'Nearer'], ['farther', 'Farther'], ['left', 'Turn left'], ['right', 'Turn right']]), ['higher', 'Higher'], ['lower', 'Lower'], ['copy', 'Copy'], ...forgetTool('photo'), ['undo', 'Undo'], ['back', 'All items']]);
     } else if (isJuke(chosen)) {
       const s = songShelf(); tiles = s === 'mine' ? own('song', jukebox.song) : SONGS.filter((f) => f.shelf === s).map((f) => ({ id: `use:${f.id}`, label: f.name, name: f.name, picture: disc(f), on: jukebox.song === f.id }));
-      tools = plainTools([['files-song', 'Add songs'], ['remove', 'Remove jukebox'], ['left', 'Turn left'], ['right', 'Turn right'], ['bigger', 'Bigger'], ['smaller', 'Smaller'], ...forgetTool('song'), ['undo', 'Undo'], ['back', 'All items']]);
+      tools = plainTools([['files-song', 'Add songs'], ['remove', 'Remove this'], ['left', 'Turn left'], ['right', 'Turn right'], ['bigger', 'Bigger'], ['smaller', 'Smaller'], ...forgetTool('song'), ['undo', 'Undo'], ['back', 'All items']]);
     } else if (tab === 'cinema' && !chosen) {
       tiles = own('film', film); tools = plainTools([['files-film', 'Add films'], ...(room?.cinema ? [['watch', 'Open the cinema'], ['no-cinema', 'Remove cinema']] : []), ...forgetTool('film'), ['undo', 'Undo'], ['back', 'All items']]);
     } else if (chosen) {
@@ -253,14 +281,16 @@ export function makeBuilder({ parent, shaded, grain, woodMap, wingback, jukebox,
     } else if (tab === 'cover') tiles = swatches('cover', COVERS, r.cover);
     else if (tab === 'room') tiles = [...swatches('walls', WALLS, r.walls), ...swatches('floor', FLOORS, r.floor), ...swatches('light', LIGHTS, r.light)];
     else if (tab === 'privacy') tiles = choices(cleanSettings(r.settings));
-    else if (tab === 'media') tiles = [{ id: 'cinema:open', label: r.cinema ? 'Cinema (added)' : 'Cinema', picture: screenPicture(), on: !!r.cinema }, ...all().filter((i) => i.kind === 'media').map((i) => ({ id: `add:${i.id}`, label: i.name, picture: pictures.get(i.id) }))];
-    else if (tab === 'here') tiles = [...(r.cinema ? [{ id: 'cinema:open', label: 'Cinema', picture: screenPicture() }] : []), ...things.map((o, i) => ({ id: `pick:${i}`, label: o.recipe.name, picture: pictures.get(o.recipe.id) }))];
+    else if (tab === 'media') tiles = [{ id: 'cinema:open', label: r.cinema ? 'Cinema (added)' : 'Cinema', picture: screenPicture(), on: !!r.cinema }, ...missing(['tv']), ...all().filter((i) => i.kind === 'media').map((i) => ({ id: `add:${i.id}`, label: i.name, picture: pictures.get(i.id) }))];
+    else if (tab === 'here') tiles = [...(r.cinema ? [{ id: 'cinema:open', label: 'Cinema', picture: screenPicture() }] : []), ...things.map((o, i) => ({ id: `pick:${i}`, label: o.recipe.name, picture: o.kit ? kitPicture(o.kit) : pictures.get(o.recipe.id) })), ...missing(Object.keys(KIT))];
+    else if (tab === 'seat') tiles = [...missing(['left', 'right']), ...all().filter((i) => i.kind === tab).map((i) => ({ id: `add:${i.id}`, label: i.name, picture: pictures.get(i.id) }))];
     else tiles = all().filter((i) => i.kind === tab).map((i) => ({ id: `add:${i.id}`, label: i.name, picture: pictures.get(i.id) }));
-    if (!chosen && room && tab === 'room') tools.push({ id: 'delete', label: sure ? 'Yes, delete it all' : 'Delete whole room' });
+    if (!chosen && room && tab === 'room') tools.push({ id: 'delete', label: room.id === 'lounge' ? (sure ? 'Yes, put it back' : 'Put the Lounge back') : sure ? 'Yes, delete it all' : 'Delete whole room' });
     tools.push({ id: 'close', label: 'Done' });
-    const help = note || (chosen?.does === 'picture' ? about(chosen) || (picShelf() === 'mine' ? 'Your own photos stay in this browser, on this device.' : 'Choose what to hang.') : isJuke(chosen) ? (songShelf() !== 'mine' ? 'Choose a song to play it. When it ends, the next one follows.' : files.list('song').length ? 'Choose a song to play it. Your songs stay in this browser, on this device.' : 'Add songs from this device. They stay in this browser and are never sent anywhere.') : tab === 'cinema' && !chosen ? (files.list('film').length ? 'The television opens into a cinema showing these films. They stay on this device.' : 'The television now opens into a cinema. Add films from this device: MP4 works best.') : chosen ? `${chosen.recipe.name}. Hold and drag to move it, or flick to throw it.` : tab === 'here' ? (things.length || r.cinema ? 'Choose something to change or remove it.' : 'Nothing has been added yet.') : tab === 'made' && !tiles.length ? 'Choose a block that touches others, then Join. Your new item will appear here.' : tab === 'cover' ? 'For the two armchairs. Choose any other seat to change its own.' : tab === 'room' ? '' : tab === 'privacy' ? summary(cleanSettings(r.settings)) : 'Choose something to add.');
-    return { title: room ? room.name : 'The construct', named: !!room, tabs: TABS.map(([id, label]) => ({ id: `tab:${id}`, label, on: !chosen && (tab === id || (id === 'media' && tab === 'cinema')) })), tiles, tools, help, warn: !chosen && tab === 'privacy' ? NOT_YET : '', count: things.length, ...(chosen?.does === 'picture' || isJuke(chosen) ? { tabs: (isJuke(chosen) ? SONG_SHELVES : PICTURE_SHELVES).map(([id, label]) => ({ id: `shelf:${id}`, label, on: (isJuke(chosen) ? songShelf() : picShelf()) === id })) } : {}) };
+    const help = note || (chosen?.does === 'picture' ? about(chosen) || (picShelf() === 'mine' ? 'Your own photos stay in this browser, on this device.' : 'Choose what to hang.') : isJuke(chosen) ? (songShelf() !== 'mine' ? 'Choose a song to play it. When it ends, the next one follows.' : files.list('song').length ? 'Choose a song to play it. Your songs stay in this browser, on this device.' : 'Add songs from this device. They stay in this browser and are never sent anywhere.') : tab === 'cinema' && !chosen ? (files.list('film').length ? 'The television opens into a cinema showing these films, then the classics. Yours stay on this device.' : 'The television now opens into a cinema with classic films ready to watch. You can add your own from this device: MP4 works best.') : chosen?.kit === 'left' || chosen?.kit === 'right' ? `${chosen.recipe.name}. Hold and drag to move it. The two original armchairs share one covering.` : chosen ? `${chosen.recipe.name}. Hold and drag to move it, or flick to throw it.` : tab === 'here' ? (things.length || r.cinema ? 'Choose something to change or remove it.' : 'Nothing has been added yet.') : tab === 'made' && !tiles.length ? 'Choose a block that touches others, then Join. Your new item will appear here.' : tab === 'cover' ? 'For the two armchairs. Choose any other seat to change its own.' : tab === 'room' ? '' : tab === 'privacy' ? summary(cleanSettings(r.settings)) : 'Choose something to add.');
+    return { title: room ? room.name : 'The construct', named: !!room && room.id !== 'lounge', tabs: TABS.map(([id, label]) => ({ id: `tab:${id}`, label, on: !chosen && (tab === id || (id === 'media' && tab === 'cinema')) })), tiles, tools, help, warn: !chosen && tab === 'privacy' ? NOT_YET : '', count: things.length, ...(chosen?.does === 'picture' || isJuke(chosen) ? { tabs: (isJuke(chosen) ? SONG_SHELVES : PICTURE_SHELVES).map(([id, label]) => ({ id: `shelf:${id}`, label, on: (isJuke(chosen) ? songShelf() : picShelf()) === id })) } : {}) };
   }
+  const kitPicture = (k) => pictures.get(k === 'tv' ? 'kit-tv' : 'armchair');
   const little = new Map(), sketch = (key, draw) => { if (!little.has(key)) { const c = document.createElement('canvas'); c.width = 160; c.height = 120; draw(c.getContext('2d')); little.set(key, c); } return little.get(key); };
   let soon = 0; // small pictures arrive a few at a time; the toolkit is drawn again when they are here
   const small = (k) => sketch('art' + k, (g) => { if (PICTURES[k]) { g.fillStyle = '#ece4da'; g.fillRect(0, 0, 160, 120); const i = new Image(); i.onload = () => { const s = Math.min(160 / i.width, 120 / i.height); g.clearRect(0, 0, 160, 120); g.drawImage(i, 80 - i.width * s / 2, 60 - i.height * s / 2, i.width * s, i.height * s); clearTimeout(soon); soon = setTimeout(() => { if (open) changed('note'); }, 120); }; i.onerror = () => little.delete('art' + k); i.src = `${PICTURE_FOLDER}small/${k}.jpg`; return; } const a = ART[k].make(), s = Math.min(160 / a.width, 120 / a.height); g.drawImage(a, 80 - a.width * s / 2, 60 - a.height * s / 2, a.width * s, a.height * s); });
@@ -278,6 +308,8 @@ export function makeBuilder({ parent, shaded, grain, woodMap, wingback, jukebox,
       else if (tab === 'cinema') { film = what; changed('note'); }
     }
     else if (kind === 'shelf' && chosen) { shelf[isJuke(chosen) ? 'song' : 'picture'] = what; changed('note'); }
+    else if (kind === 'kit' && KIT[what]) { // back to where it began
+      if (!room || !room.kit[what].gone) return changed('note'); remember(); room.kit[what] = cleanKit()[what]; choose(addKit(what, room.kit[what])); done(); }
     else if (kind === 'pick' && things[+what]) { choose(things[+what]); changed('note'); }
     else if (kind === 'look' && chosen) { remember(); chosen.data.look = what; if (chosen.cover) chosen.cover.set(what); else if (chosen.paint) { chosen.paint.color.set(what); lastColour = what; } done('note'); }
     else if (kind === 'set') {
@@ -292,32 +324,34 @@ export function makeBuilder({ parent, shaded, grain, woodMap, wingback, jukebox,
   const api = {
     startCover: () => 'red', plain: () => ({ cover: 'red', walls: 'none', floor: 'none', light: 'day', cinema: false }), blocked: () => false, inVR: () => false, askFiles: () => {}, watch: () => {}, filesChanged: () => {}, addFiles, fixed: () => [], viewpoint: () => ({ x: 0, z: 1, facing: 0 }), choseCover: () => {},
     load: () => (ready ??= loadCatalogue().then((c) => { catalogue = c; }).catch((e) => { ready = null; throw e; })),
-    async enter(id) { room = store.rooms.find((r) => r.id === id) ?? null; past = []; note = ''; sure = false; tab = 'seat'; show(null); const r = room; if (r) { await api.load(); if (room === r) { show(r); return true; } } return !!r; },
+    async enter(id) { room = roomOf(id) ?? null; past = []; note = ''; sure = false; tab = 'seat'; show(null); showKit(room?.kit); const r = room; if (r) { await api.load(); if (room === r) { show(r); return true; } } return !!r; },
     leave() { held = null; if (sliding) stop(); api.toggle(false); show(null); room = null; },
     toggle(on = !open) { if (on === open) return; open = on; release(); sure = false; note = ''; if (!on) chosen = null; mark(); changed('open'); if (on) api.load().then(() => changed('note'), () => { note = 'The toolkit could not be loaded. Please check the connection.'; changed('note'); }); },
-    rename(name) { if (!room) return; room.name = name.replace(/[<>]/g, '').trim().slice(0, 24) || 'My room'; save(); changed('named'); },
+    rename(name) { if (!room || room.id === 'lounge') return; room.name = name.replace(/[<>]/g, '').trim().slice(0, 24) || 'My room'; save(); changed('named'); },
     paintNext() { // makes one missing picture; true if it did
+      if (!pictures.has('kit-tv')) { const g = new THREE.Group(); for (const m of kit.tv.meshes) g.add(m.clone()); pictures.set('kit-tv', portrait(g, kit.tv.box.clone())); return true; }
       if (!catalogue.length) return false; const i = all().find((i) => !pictures.has(i.id)); if (!i) return false;
-      const d = dress(i, i.does ? '' : i.kind === 'seat' ? 'red' : i.kind === 'made' ? '' : '#c9c2b4'), box = new THREE.Box3(); if (i.does === 'picture') hang([{ look: 'art:hills', mesh: d.screen, size: i.screen.size }], 0, new THREE.Color(1, 1, 1)); for (const m of d.group.children) { if (m === d.screen) continue; m.geometry.boundingBox ?? m.geometry.computeBoundingBox(); box.union(m.geometry.boundingBox); }
+      const d = dress(i, i.does ? '' : i.kind === 'seat' ? 'red' : i.kind === 'made' ? '' : '#c9c2b4'), box = new THREE.Box3(); if (i.does === 'picture') hang([{ look: 'art:hills', mesh: d.screen, size: i.screen.size }], 0, new THREE.Color(1, 1, 1)); if (d.player) box.copy(d.player.box); else for (const m of d.group.children) { if (m === d.screen) continue; m.geometry.boundingBox ?? m.geometry.computeBoundingBox(); box.union(m.geometry.boundingBox); }
       pictures.set(i.id, portrait(d.group, box)); d.leather?.dispose(); if (d.paint) d.paint.dispose(); return true;
     },
     blend(dt) { let busy = false; for (const o of things) if (o.cover?.blend(dt)) busy = true; return busy; },
     pushOut(p) { // people walk round things, not through them
-      for (const o of standing()) { const s = o.space, m = 0.24; if (s.min.y > 1.5 || tall(o) < 0.06) continue; const a = p.x - s.min.x + m, b = s.max.x + m - p.x, c = p.z - s.min.z + m, d = s.max.z + m - p.z; if (a <= 0 || b <= 0 || c <= 0 || d <= 0) continue; const l = Math.min(a, b, c, d); if (l === a) p.x -= a; else if (l === b) p.x += b; else if (l === c) p.z -= c; else p.z += d; }
+      for (const o of standing()) { if (o.kit) continue; const s = o.space, m = 0.24; if (s.min.y > 1.5 || tall(o) < 0.06) continue; const a = p.x - s.min.x + m, b = s.max.x + m - p.x, c = p.z - s.min.z + m, d = s.max.z + m - p.z; if (a <= 0 || b <= 0 || c <= 0 || d <= 0) continue; const l = Math.min(a, b, c, d); if (l === a) p.x -= a; else if (l === b) p.x += b; else if (l === c) p.z -= c; else p.z += d; }
       return p;
     },
     look, lift, carry, release, tick, choose(o) { choose(o); changed('note'); }, menu, press,
     // The pictures in the frames and the face of the jukebox. Returns true if something changed.
     refresh(now, light) {
-      const frames = things.filter((o) => o.does === 'picture').map((o) => Object.assign(o.shown ??= { mesh: o.screen, size: o.recipe.screen.size }, { look: o.data.look })), juke = things.find(isJuke);
-      if (juke) jukebox.at(juke.data); else if (jukebox.playing) jukebox.pause(); const a = frames.length > 0 && hang(frames, now, light), b = !!juke && jukebox.draw(); return a || b;
+      const frames = things.filter((o) => o.does === 'picture').map((o) => Object.assign(o.shown ??= { mesh: o.screen, size: o.recipe.screen.size }, { look: o.data.look })), jukes = things.filter(isJuke), juke = jukes.find((o) => o.recipe.player === jukebox.lead) ?? jukes[0];
+      if (juke) jukebox.at(juke.data); else if (jukebox.playing) jukebox.pause(); const a = frames.length > 0 && hang(frames, now, light), b = jukes.map((o) => jukebox.draw(o.recipe.player)).some(Boolean); return a || b;
     },
+    spin(dt) { let any = false; for (const o of things) if (o.player) { any = true; o.player.spin(dt * 8.2); } if (any) bubble(dt); return any; }, // the records turn while a song plays
     faceAt(o, ray) { // where on a jukebox's face a straight line lands, from 0 to 1, or null
-      near.copy(ray).applyMatrix4(o.inverse); const [w, h] = o.recipe.screen.size, [x, y, z] = o.recipe.screen.at; if (near.direction.z >= 0) return null; const t = (z - near.origin.z) / near.direction.z, u = (near.origin.x + near.direction.x * t - x) / w + 0.5, v = (near.origin.y + near.direction.y * t - y) / h + 0.5; return t > 0 && u >= 0 && u <= 1 && v >= 0 && v <= 1 ? { x: u, y: v } : null;
+      return faceHit(o.screen, ray);
     },
-    nudge(id) { if (chosen?.hung && held) { if (walled()) { if (id === 'left' || id === 'right') return; } else if (id === 'bigger' || id === 'smaller') { held.far = clamp(held.far * (id === 'bigger' ? 1.2 : 1 / 1.2), 0.6, 8); return; } else return; } if (chosen && ACTIONS[id]) { ACTIONS[id](); settle(chosen); if (held) held.moved = true; moved(); } },
+    nudge(id) { if (chosen?.kit && (id === 'bigger' || id === 'smaller' || !own())) return; if (chosen?.hung && held) { if (walled()) { if (id === 'left' || id === 'right') return; } else if (id === 'bigger' || id === 'smaller') { held.far = clamp(held.far * (id === 'bigger' ? 1.2 : 1 / 1.2), 0.6, 8); return; } else return; } if (chosen && ACTIONS[id]) { ACTIONS[id](); settle(chosen); if (held) held.moved = true; moved(); } },
     get open() { return open; }, get room() { return room; }, get chosen() { return chosen; }, get holding() { return !!held; }, get sliding() { return !!sliding; },
-    get seats() { return things.filter((o) => o.seat); }, get things() { return things; }, get meshes() { return standing().flatMap((o) => o.group.children.filter((m) => m !== o.screen)); }, saved: () => canSave,
+    get seats() { return things.filter((o) => o.seat); }, get things() { return things; }, get meshes() { return standing().filter((o) => !o.kit).flatMap((o) => o.group.children.filter((m) => m !== o.screen)); }, saved: () => canSave,
   };
   return api;
 }

@@ -3,18 +3,19 @@
 import * as THREE from './lib/three.module.js';
 import { buildChair, bakeAmbient, bakeLamp, leatherGrain } from './chair.js';
 import { makeTelevision, withShading, walnutGrain, KEYS as REMOTE_KEYS } from './tv.js';
-import { makeCinema, SCREEN as BIG } from './cinema.js';
-import { FILMS } from './films.js';
+import { makeCinema, GLASS, SCREEN as BIG } from './cinema.js';
+import { FILMS, CLASSICS } from './films.js';
 import { files, clock, ACCEPT } from './files.js';
 import { makeJukebox } from './jukebox.js';
 import { makeHands } from './hands.js';
 import { CHARACTERS, makePerson, reflected } from './people.js';
 import { makeDressingRoom, MUSIC } from './dressing.js';
+import { TIMES } from './deco.js';
 import { EVENING } from './stock.js';
 import { ROOMS } from './rooms.js';
 import { Cover, COVERS, fur } from './covers.js';
 import { makeSurroundings, HALF, LIGHTS } from './surroundings.js';
-import { makeBuilder, memory, save } from './builder.js';
+import { makeBuilder, memory, roomOf, save } from './builder.js';
 import { lighter } from './items.js';
 import { makePanel, makeBoard } from './toolkit.js';
 import { makePanes, dragPanel } from './panes.js';
@@ -44,21 +45,22 @@ camera.rotation.order = 'YXZ';
 const rig = new THREE.Group();        // the visitor: moves the head and hands together
 rig.add(camera);
 scene.add(rig);
-// Two places share the endless white: the dressing room, where you begin, and the room beyond its doors.
+// There are two places: the Wood between the Worlds, where you begin (called "dressing" in this code), and the room beyond its doors.
 // `room` says which room that is. They share the chairs and the television; rooms.js says what else each one has.
 const construct = new THREE.Group(); construct.visible = false; scene.add(construct);
 let place = 'dressing', room = 'construct', nextRoom = room;
-const mine = () => memory.rooms.find((r) => r.id === room), hasCinema = () => !!(ROOMS[room] ?? mine())?.cinema, canBuild = () => place === 'construct' && room !== 'lounge'; // the Lounge is already furnished
+const mine = () => roomOf(room), hasCinema = () => !!mine()?.cinema, canBuild = () => place === 'construct';
 
 // ---------- Chairs ----------
 const lamp = new THREE.DirectionalLight(0xfff6ea, 2.1);
 lamp.position.copy(LAMP).multiplyScalar(10);
 scene.add(lamp);
+const fill = new THREE.AmbientLight(0xffffff, 0); scene.add(fill); // the warm lamps of the Wood between the Worlds
 scene.environment = studioReflections(renderer);
 scene.environmentIntensity = 0.88;
 
 const grain = leatherGrain();
-// The two armchairs share one covering, and the dressing room has its own.
+// The two armchairs share one covering, and the Wood between the Worlds has its own.
 const roomCover = new Cover('red'), dressingCover = new Cover(memory.dressing);
 function shaded(settings, isLeather = false, cover = roomCover) {
   const m = new THREE.MeshStandardMaterial(settings);
@@ -130,8 +132,9 @@ const chairs = [-1, 1].map((side) => {
     group.add(new THREE.Mesh(geo, [leather, wood, brass][i]));
   });
   group.updateMatrixWorld(true);
-  return { group, leather, side, inverse: group.matrixWorld.clone().invert(), yaw: side * Math.PI / 2, head: new THREE.Vector3(side * (1.15 - SEATED_HEAD_Z), 0, 0) };
+  return { group, leather, side, inverse: group.matrixWorld.clone().invert(), turn: -side * Math.PI / 2, yaw: side * Math.PI / 2, eyes: SEATED_EYES, head: new THREE.Vector3(side * (1.15 - SEATED_HEAD_Z), 0, 0), front: new THREE.Vector3() };
 });
+const here = () => chairs.filter((c) => c.group.visible); // the toolkit can take the original pieces away
 const BOX = new THREE.Box3(new THREE.Vector3(-0.47, 0, -0.52), new THREE.Vector3(0.47, 1.14, 0.42));
 
 // ---------- Television ----------
@@ -145,30 +148,44 @@ const remoteHome = new THREE.Vector3(1.05, 0.704, 0.392), remoteTurn = new THREE
 tv.remote.position.copy(remoteHome); tv.remote.quaternion.copy(remoteTurn);
 
 // ---------- The show ----------
-const cinema = makeCinema(tv.speaker, calm.matches), jukebox = makeJukebox(tv.speaker), gramophone = makeJukebox(tv.speaker, EVENING);
+const cinema = makeCinema(tv.speaker, calm.matches), jukebox = makeJukebox(tv.speaker), radio = makeJukebox(tv.speaker, EVENING);
 construct.add(cinema.mesh);
 // The chairs face each other, and turn towards the big screen for the show. amount: 0 to 1
-const remoteLocal = remoteHome.clone().applyMatrix4(chairs[1].inverse), remoteLocalTurn = chairs[1].group.quaternion.clone().invert().multiply(remoteTurn);
+const remoteLocal = remoteHome.clone().applyMatrix4(chairs[1].inverse), remoteLocalTurn = chairs[1].group.quaternion.clone().invert().multiply(remoteTurn), remoteOnTv = new THREE.Vector3(0, tv.box.max.y + 0.012, 0.02);
 let turned = 0;
+function homeForRemote() { // on the arm of an armchair, or on the television if there is none
+  const c = chairs[1].group.visible ? chairs[1] : chairs[0], on = c.group.visible ? c.group : tv.group;
+  remoteHome.copy(on === tv.group ? remoteOnTv : remoteLocal).applyMatrix4(on.matrixWorld); remoteTurn.copy(on.quaternion); if (on !== tv.group) remoteTurn.multiply(remoteLocalTurn);
+  tv.remote.visible = tv.group.visible || (hasCinema() && on !== tv.group);
+}
 function turnChairs(amount) {
   turned = amount;
   for (const c of chairs) {
-    const facing = -c.side * (Math.PI / 2 + amount * 1.41);
+    const p = c.group.position, show = Math.atan2(-p.x, BIG.z - p.z), facing = c.turn + Math.atan2(Math.sin(show - c.turn), Math.cos(show - c.turn)) * amount;
     c.group.rotation.y = facing; c.group.updateMatrixWorld(true); c.inverse.copy(c.group.matrixWorld).invert();
     c.yaw = Math.atan2(-Math.sin(facing), -Math.cos(facing));
-    c.head.set(c.group.position.x + Math.sin(facing) * SEATED_HEAD_Z, 0, Math.cos(facing) * SEATED_HEAD_Z);
+    const s = Math.sin(facing), k = Math.cos(facing); c.eyes = SEATED_EYES + p.y;
+    c.head.set(p.x + s * SEATED_HEAD_Z, 0, p.z + k * SEATED_HEAD_Z); c.front.set(p.x + s * 0.77 + k * 0.35 * c.side, 0, p.z + k * 0.77 - s * 0.35 * c.side);
   }
-  remoteHome.copy(remoteLocal).applyMatrix4(chairs[1].group.matrixWorld); remoteTurn.copy(chairs[1].group.quaternion).multiply(remoteLocalTurn);
+  homeForRemote();
+}
+turnChairs(0);
+const restRemote = () => { if (!flying && !hands.some((h) => h.remote)) { tv.remote.position.copy(remoteHome); tv.remote.quaternion.copy(remoteTurn); } };
+// What has to follow when the toolkit moves an original piece.
+function chairMoved(c, d) { c.turn = d.turn; turnChairs(turned); seatPeople(); restRemote(); }
+function tvMoved() {
+  tvInverse.copy(tv.group.matrixWorld).invert(); const at = new THREE.Vector3(0, 0.664, 0.216).applyMatrix4(tv.group.matrixWorld); Object.assign(GLASS, { x: at.x, y: at.y, z: at.z, turn: Math.atan2(Math.sin(tv.group.rotation.y), Math.cos(tv.group.rotation.y)) });
+  tv.speaker.place.set(0, 0.2, 0.25).applyMatrix4(tv.group.matrixWorld); tv.speaker.move(); homeForRemote(); restRemote(); if (!tv.group.visible && tv.playing) switchTv();
 }
 
-// ---------- Dressing room ----------
-const dressing = makeDressingRoom(shaded, shaded({ color: 0x4e0d0f, roughness: 0.42, normalMap: grain, normalScale: new THREE.Vector2(0.55, 0.55) }, true, dressingCover), lampDirections(24), CHARACTERS, document.documentElement.dataset.version, calm.matches, gramophone.material);
+// ---------- The Wood between the Worlds ----------
+const dressing = makeDressingRoom(shaded, shaded({ color: 0x4e0d0f, roughness: 0.42, normalMap: grain, normalScale: new THREE.Vector2(0.55, 0.55) }, true, dressingCover), lampDirections(24), CHARACTERS, document.documentElement.dataset.version, calm.matches, radio.material('wireless'));
 scene.add(dressing.group);
 const showDoors = () => { dressing.setRooms(memory.rooms); [0, 1].forEach((i) => { $('own' + i).textContent = 'Enter ' + (memory.rooms[i]?.name ?? ''); }); };
 showDoors();
 const shadows = { dressing: paintShadows(renderer, dressing.solid), construct: paintShadows(renderer, [...chairs.flatMap((c) => c.group.children), ...tv.solid]) };
 turnChairs(1); shadows.show = paintShadows(renderer, [...chairs.flatMap((c) => c.group.children), ...tv.solid]); turnChairs(0);
-const followVisitor = buildRoom(scene, shadows.dressing);
+const followVisitor = buildRoom(scene, shadows.dressing); followVisitor.show(false); dressing.deco.floor.shadow = shadows.dressing;
 
 // ---------- Marker on the floor ----------
 const markerPaint = new THREE.MeshBasicMaterial({ color: 0x7a1a1e, transparent: true, opacity: 0.75, depthWrite: false, toneMapped: false });
@@ -192,6 +209,7 @@ function pushOut(p) {
   if (cinema.active) p.z = Math.max(p.z, BIG.z + 1.5); // not through the big screen
   builder.pushOut(p); if (surroundings.walled) { const far = HALF - 0.35; p.x = clamp(p.x, -far, far); p.z = clamp(p.z, -far, far); }
   for (const { group, R } of [...chairs.map((c) => ({ group: c.group, R: 0.72 })), { group: tv.group, R: 0.62 }]) {
+    if (!group.visible || group === builder.chosen?.group) continue;
     const dx = p.x - group.position.x, dz = p.z - group.position.z, d = Math.hypot(dx, dz);
     if (d < R) {
       if (d < 1e-3) p.z += R;
@@ -205,7 +223,7 @@ function pushOut(p) {
 function wear(id) { // dresses the two armchairs
   roomCover.set(id); $('leather').textContent = id === 'zebra' ? 'Red leather' : 'Zebra hide'; wake(900);
 }
-// The dressing room starts in zebra hide, and follows the last covering you chose or walked into.
+// The Wood starts in zebra hide, and follows the last covering you chose or walked into.
 function matchDressing(id) { if (memory.dressing === id) return; memory.dressing = id; dressingCover.set(id, place !== 'dressing'); save(); }
 function switchLeather() {
   const id = roomCover.id === 'zebra' ? 'red' : 'zebra';
@@ -231,19 +249,19 @@ async function switchTv() {
 $('sound').onclick = switchSound;
 document.addEventListener('visibilitychange', () => { // hush when the page is put away
   if (inVR()) return;
-  if (document.hidden) { jukebox.pause(); gramophone.pause(); } else startMusic(); if (cinema.active) cinema.away(document.hidden); else if (document.hidden && tv.playing) switchSound();
+  if (document.hidden) { jukebox.pause(); radio.pause(); } else startMusic(); if (cinema.active) cinema.away(document.hidden); else if (document.hidden && tv.playing) switchSound();
 });
 
-// ---------- Music in the dressing room ----------
+// ---------- Music in the Wood ----------
 // It plays as you arrive. Browsers hold back all sound until you first click, tap or press a key, so it may wait for that.
 let musicOff = false; // you turned it off yourself
-function startMusic() { if (place !== 'dressing' || musicOff || passing || jump || gramophone.playing || document.hidden || tv.speaker.ctx?.state !== 'running') return; gramophone.play(gramophone.song); }
+function startMusic() { if (place !== 'dressing' || musicOff || passing || jump || radio.playing || document.hidden || tv.speaker.ctx?.state !== 'running') return; radio.play(radio.song); }
 function firstTouch() { tv.speaker.ready(); if (tv.speaker.ctx?.state === 'running') startMusic(); else tv.speaker.ctx?.addEventListener('statechange', startMusic, { once: true }); }
-for (const e of ['click', 'keydown']) addEventListener(e, () => { if (!gramophone.playing) firstTouch(); });
-function useMusic(uv) { gramophone.press(uv); musicOff = !gramophone.playing; showButtons(); wake(300); }
-gramophone.changed = () => { showButtons(); wake(300); };
+for (const e of ['click', 'keydown']) addEventListener(e, () => { if (!radio.playing) firstTouch(); });
+function useMusic(uv) { radio.press(uv, 'wireless'); musicOff = !radio.playing; showButtons(); wake(300); }
+radio.changed = () => { showButtons(); wake(300); };
 $('music').onclick = () => useMusic(null);
-function updateMusic(dt) { if (gramophone.playing) dressing.spin(dt * 8.2); if (gramophone.draw()) wake(60); }
+function updateMusic() { if (radio.draw('wireless')) wake(60); }
 
 // ---------- Characters ----------
 // Each character has a favourite chair, and moves to the other one if you take it.
@@ -252,10 +270,10 @@ const CHOICES = [{ label: 'none', who: [] }, ...COMPANY.map((c) => ({ label: c.n
 let chosen = 0, people = [];
 const made = new Map(), visitor = new THREE.Vector3();
 function seatPeople() {
-  const free = chairs.filter((c) => c !== seat);
+  const all = here(), free = all.filter((c) => c !== seat);
   people.forEach((p, i) => {
-    const c = people.length > 1 ? chairs[i] : free[0];
-    p.group.visible = c !== seat; // your own chair is yours
+    const c = people.length > 1 && all.length > 1 ? all[i] : i ? null : free[0];
+    p.group.visible = !!c && c !== seat; if (!c) return; // your own chair is yours
     p.group.position.copy(c.group.position); p.group.quaternion.copy(c.group.quaternion); p.group.updateMatrixWorld(true);
   });
 }
@@ -282,9 +300,9 @@ async function nextCharacter() {
 $('character').onclick = nextCharacter;
 
 // ---------- Who you are ----------
-// Chosen in the dressing room. For now only the mirror shows it; later it is how the other person sees you.
+// Chosen in the Wood. For now only the mirror shows it; later it is how the other person sees you.
 let me3d = null, body = { yaw: 0 }, canSkip = false;
-const START = { dressing: { x: 0, z: 3.8, yaw: 0, pitch: -0.12 }, construct: { x: 0, z: 3.6, yaw: 0, pitch: -0.16 } };
+const START = { dressing: { x: 0, z: 3.9, yaw: 0, pitch: 0.02 }, construct: { x: 0, z: 3.6, yaw: 0, pitch: -0.16 } };
 const VR_START = { dressing: { x: 0, z: 1.2, yaw: 0 }, construct: { x: 0, z: 2.6, yaw: 0 } };
 if (innerWidth < innerHeight) { START.dressing.z = 4.4; START.construct.z = 4.6; }
 const trouble = (e) => { console.warn(e); canSkip = true; $('hint').textContent = 'The characters could not be loaded. Please check the connection. You can still go in without one.'; };
@@ -303,20 +321,25 @@ async function become(i) {
 let passing = null;
 function arrive(where) {
   if (cinema.active) { cinema.cut(); lightTheRoom(); showWasOn = false; }
-  jukebox.pause(); if (where !== 'dressing') gramophone.pause(); if (where === 'dressing') { builder.leave(); surroundings.set({}); showDoors(); }
-  place = where; const there = where === 'construct'; if (there) furnish(nextRoom);
+  jukebox.pause(); if (where !== 'dressing') radio.pause(); if (where === 'dressing') { builder.leave(); surroundings.set({}); showDoors(); }
+  place = where; const there = where === 'construct'; if (there) furnish(nextRoom); fill.intensity = 0; followVisitor.show(there); document.body.classList.remove('dark');
   construct.visible = there; dressing.group.visible = !there; dressing.leave(null); dressing.hover(null);
   if (me3d) me3d.group.visible = false;
   followVisitor.shadow(shadows[where]); seat = null; seatPeople(); highlight(null); marker.visible = false;
   if (!there && tv.playing) switchSound();
   showButtons(); wake(800); if (!there) setTimeout(startMusic, 900);
 }
-const ownFilms = () => files.list('film').map((f) => ({ title: f.name, length: clock(f.secs), file: files.link(f.id), poster: f.picture }));
-function readyCinema() { // the Lounge has its own films; a room of yours shows the ones on this device
-  ticket.card.visible = hasCinema(); sign.move(hasCinema() ? -0.17 : 0); cinema.fit((mine()?.walls ?? 'none') !== 'none'); cinema.setFilms(ROOMS[room] ? FILMS : ownFilms());
+const ownFilms = () => files.list('film').map((f) => ({ title: f.name, length: clock(f.secs), file: files.link(f.id), poster: f.picture })).concat(CLASSICS);
+function readyCinema() { // every cinema shows the films on this device, then the classics; the Lounge has some of its own as well
+  ticket.card.visible = hasCinema(); sign.move(hasCinema() ? -0.17 : 0); cinema.fit((mine()?.walls ?? 'none') !== 'none'); cinema.setFilms(room === 'lounge' ? [...loungeFilms, ...ownFilms()] : ownFilms()); if (room === 'lounge') checkFilms(); homeForRemote();
+}
+let loungeFilms = FILMS, checked = false;
+async function checkFilms() { // leaves out any film that has not been uploaded
+  if (checked) return; checked = true; const there = await Promise.all(FILMS.map((f) => fetch(f.file, { method: 'HEAD' }).then((r) => r.status !== 404, () => true)));
+  if (there.includes(false)) { loungeFilms = FILMS.filter((_, i) => there[i]); if (room === 'lounge' && !cinema.active) readyCinema(); }
 }
 function furnish(id) { // puts in, or takes away, what belongs to one room only
-  room = id; ownReady = false; const mine = memory.rooms.find((r) => r.id === id); readyCinema();
+  room = id; ownReady = false; const mine = roomOf(id); readyCinema();
   const cover = mine?.cover ?? ROOMS[id].cover; roomCover.set(cover, true); wear(cover);
   if (id !== 'construct') matchDressing(cover); // the plain construct's red only counts once you choose it
   surroundings.set(mine ?? {}); if (painter) { painter.stop(); painter = null; }
@@ -325,7 +348,7 @@ function furnish(id) { // puts in, or takes away, what belongs to one room only
 function goTo(where, which = 'construct') {
   if (passing || jump || where === place) return;
   if (where === 'construct' && dressing.chosen < 0 && !canSkip) { $('hint').textContent = 'Choose an outfit first. That is who you will be inside.'; dressing.hover({ door: which }); wake(600); return; }
-  if (where === 'construct') { nextRoom = which; dressing.leave(which); gramophone.hush(); } else if (seat) seat = null;
+  if (where === 'construct') { nextRoom = which; dressing.leave(which); radio.hush(); } else if (seat) seat = null;
   if (inVR()) jumpTo(VR_START[where], null, where);
   else { passing = { to: where, start: performance.now() }; glide = null; wake(1600); }
 }
@@ -333,7 +356,8 @@ const mirrorAt = dressing.mirror.placeIn.value.elements;
 // eyes: where the visitor's head is. yaw, pitch: where it looks.
 function updateDressing(now, dt, eyes, yaw, pitch, tracked) {
   if (place !== 'dressing') return;
-  if (dressing.update(dt)) wake(120); updateMusic(dt);
+  if (dressing.update(dt, now)) wake(120); updateMusic();
+  dressing.deco.shine(lamp, fill, scene); const late = dressing.deco.night > 0.3; if (late !== document.body.classList.contains('dark')) document.body.classList.toggle('dark', late);
   if (!me3d) return;
   const show = eyes.z - mirrorAt[14] > 0.1;
   me3d.group.visible = show; dressing.mirror.person.value.set(show ? eyes.x : 0, 0, show ? eyes.z : 99);
@@ -353,9 +377,11 @@ function trackedHands() { // where the controllers are, for the arms in the mirr
   }
   return out;
 }
-// p: what was pointed at in the dressing room
-function useDressing(p) { if (p.music) { // from across the room, step up to it first
-    if (p.far < (inVR() ? 2.4 : 1.7)) useMusic(p.uv); else { const x = MUSIC.x + Math.sin(MUSIC.turn) * 1.08, z = MUSIC.z + Math.cos(MUSIC.turn) * 1.08; if (inVR()) jumpTo({ x, z, yaw: MUSIC.turn }, null); else glideTo({ x, z, yaw: MUSIC.turn, pitch: -0.74 }); }
+function setHour(id) { const d = dressing.deco; if (id) d.mode = id; else d.next(); $('hour').textContent = `Light: ${d.name.toLowerCase()}`; try { localStorage.setItem('unimatrix-hour', d.mode); } catch { /* a private window */ } wake(3000); }
+$('hour').onclick = () => setHour(); queueMicrotask(() => { let kept = null; try { kept = localStorage.getItem('unimatrix-hour'); } catch { /* a private window */ } setHour(TIMES.some(([id]) => id === kept) ? kept : 'auto'); });
+// p: what was pointed at in the Wood between the Worlds
+function useDressing(p) { if (p.light !== undefined) setHour(TIMES[p.light][0]); else if (p.music) { // from across the room, step up to it first
+    if (p.far < (inVR() ? 2 : 1.7)) useMusic(p.uv); else { const x = MUSIC.x, z = MUSIC.z + 0.98; if (inVR()) jumpTo({ x, z, yaw: 0 }, null); else glideTo({ x, z, yaw: 0, pitch: -0.56 }); }
   } else if (p.slot >= 0) become(p.slot); else if (p.door) goTo('construct', p.door);
   else if (p.mirror) { if (inVR()) jumpTo({ x: 0, z: 0.1, yaw: 0 }, null); else glideTo({ x: 0, z: 0.55, yaw: 0, pitch: -0.12 }); } // a closer look
 }
@@ -366,7 +392,8 @@ for (const i of [0, 1]) $('own' + i).onclick = () => goTo('construct', memory.ro
 // ---------- The toolkit ----------
 const surroundings = makeSurroundings(construct, followVisitor.floor, lamp, scene);
 const grown = ambient.map((a, i) => withShading(shapes[i], a, a.map((v) => Math.sqrt(v)))); // an armchair that may face any way
-const builder = makeBuilder({ parent: construct, shaded, grain, woodMap: (() => { const t = walnutGrain(); t.repeat.set(0.62, 0.2); return t; })(), wingback: grown.map((g, i) => lighter(g, i === 2 ? 0.005 : 0.013)), changed: toolkitChanged, jukebox, moved: () => wake(300), portrait });
+const builder = makeBuilder({ parent: construct, shaded, grain, woodMap: (() => { const t = walnutGrain(); t.repeat.set(0.62, 0.2); return t; })(), wingback: grown.map((g, i) => lighter(g, i === 2 ? 0.005 : 0.013)), changed: toolkitChanged, jukebox, moved: () => wake(300), portrait,
+  kit: { left: { group: chairs[0].group, box: BOX, moved: (d) => chairMoved(chairs[0], d) }, right: { group: chairs[1].group, box: BOX, moved: (d) => chairMoved(chairs[1], d) }, tv: { group: tv.group, box: tv.box, meshes: tv.solid, moved: tvMoved } } });
 builder.inVR = () => inVR(); builder.watch = () => { builder.toggle(false); toggleShow(); };
 builder.filesChanged = (kind) => { if (kind === 'film') readyCinema(); wake(600); };
 builder.askFiles = (kind) => { const i = document.createElement('input'); i.type = 'file'; i.multiple = true; i.accept = ACCEPT[kind]; i.onchange = () => builder.addFiles(kind, [...i.files]); i.click(); };
@@ -375,8 +402,7 @@ files.open().then(() => { if (place === 'construct') { readyCinema(); wake(600);
 const drawPanel = makePanel($('toolkit'), builder), board = makeBoard(scene, builder), panes = makePanes();
 let floating = false; dragPanel($('toolkit'), (yes) => { if (floating !== yes) { floating = yes; resize(); } }); // once moved, the panel no longer pushes the room aside
 builder.startCover = () => roomCover.id;
-const fixed = () => [tv.box.clone().applyMatrix4(tvInverse.clone().invert()), ...chairs.map((c) => BOX.clone().applyMatrix4(c.inverse.clone().invert()))]; let firm = null;
-builder.fixed = () => (firm ??= fixed()); // the television and the two armchairs stop a thrown thing
+
 builder.plain = () => ({ cover: roomCover.id, walls: 'none', floor: 'none', light: 'day', cinema: false });
 builder.choseCover = matchDressing;
 builder.blocked = (x, z) => { const q = pushOut(new THREE.Vector3(x, 0, z)); return Math.hypot(q.x - x, q.z - z) > 0.01; };
@@ -389,17 +415,17 @@ function toolkitChanged(what) {
   if (what === 'new' || what === 'look') { const r = builder.room; if (r) { if (roomCover.id !== r.cover) wear(r.cover); surroundings.set(r); readyCinema(); showButtons(); } }
   if (what === 'named') showDoors();
   if (what === 'deleted') { showDoors(); goTo('dressing'); }
-  if (what === 'things') { if (seat && !allSeats().includes(seat)) { if (inVR()) seat = null; else standUp(); } paintLater(350); }
+  if (what === 'things') { if (seat && !allSeats().includes(seat)) { if (inVR()) seat = null; else standUp(); } else if (seat && !inVR() && Math.hypot(seat.head.x - me.x, seat.head.z - me.z) > 0.01) sit(seat); seatPeople(); showButtons(); paintLater(350); }
   if (what === 'open') { document.body.classList.toggle('building', builder.open); if (!builder.open) board.hide(); else if (inVR()) { headWorld(at); board.put(at.x, at.y, at.z, rig.rotation.y + head.yaw); } showButtons(); }
   drawPanel(); board.draw(); if (what === 'open') resize(); wake(400);
 }
 $('build').onclick = () => { if (canOpen()) builder.toggle(true); }; const canOpen = () => canBuild() && !cinema.active;
-const allSeats = () => [...chairs, ...builder.seats];
+const allSeats = () => [...here(), ...builder.seats];
 // The soft shadows are painted again whenever something has moved, a little in each picture.
 let painter = null, paintAt = 0, ownShadow = null, ownReady = false;
 function paintLater(ms) { paintAt = performance.now() + ms; wake(ms + 700); }
 function paintSome(now) {
-  if (paintAt && now >= paintAt && !builder.holding && !builder.sliding) { paintAt = 0; painter?.stop(); painter = canBuild() ? shadowPainter(renderer, [...chairs.flatMap((c) => c.group.children), ...tv.solid, ...builder.meshes]) : null; }
+  if (paintAt && now >= paintAt && !builder.holding && !builder.sliding) { paintAt = 0; painter?.stop(); painter = canBuild() ? shadowPainter(renderer, [...here().flatMap((c) => c.group.children), ...(tv.group.visible ? tv.solid : []), ...builder.meshes]) : null; }
   if (painter) { wake(200); if (painter.step(inVR() ? 8 : 32)) { ownShadow?.free(); ownShadow = painter; ownReady = true; followVisitor.shadow(painter.picture); painter = null; } }
   else if (builder.open && !builder.holding && builder.paintNext()) { drawPanel(); board.draw(); wake(200); }
 }
@@ -430,8 +456,8 @@ function makeCard(x, title, note) { // a small card standing on the television
   };
   write(title, note); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
   const card = new THREE.Mesh(new THREE.BoxGeometry(0.29, 0.121, 0.006), [0, 1, 2, 3, 4, 5].map((i) => new THREE.MeshStandardMaterial(i === 4 ? { map: t, roughness: 0.9 } : { color: 0xd8cfbd, roughness: 0.9 })));
-  card.position.set(x, tv.box.max.y + 0.055, -1.2); card.rotation.x = -0.2; construct.add(card);
-  const box = new THREE.Box3(), move = (x) => { card.position.x = x; box.min.set(x - 0.16, tv.box.max.y - 0.005, -1.38); box.max.set(x + 0.16, tv.box.max.y + 0.15, -1.08); };
+  card.position.set(x, tv.box.max.y + 0.055, 0.1); card.rotation.x = -0.2; tv.group.add(card); // positions here are measured from the television
+  const box = new THREE.Box3(), move = (x) => { card.position.x = x; box.min.set(x - 0.16, tv.box.max.y - 0.005, -0.08); box.max.set(x + 0.16, tv.box.max.y + 0.15, 0.22); };
   move(x); return { card, write, box, move };
 }
 function readManifesto() {
@@ -453,12 +479,11 @@ async function toggleShow() {
   }
   announceShow(); wake(6000);
 }
-const towards = (c) => Math.atan2(c.head.x, c.head.z - BIG.z), facingOf = (c) => (c.side === undefined && cinema.showing ? towards(c) : c.yaw); // seats you have added do not turn, but you do
+const towards = (c) => Math.atan2(c.head.x, c.head.z - BIG.z), facingOf = (c) => (c.side === undefined && cinema.showing ? towards(c) : c.yaw), atRest = (c) => (c.side === undefined ? c.yaw : c.turn + Math.PI); // seats you have added do not turn, but you do
 // Gives the visitor a good view, or turns them back again.
 function face(amount) {
   if (inVR()) { if (seat) jumpTo(null, seat, null, amount); return; } // turned behind a blink, which is kinder to the stomach
-  if (seat && seat.side === undefined) glideTo({ yaw: amount ? towards(seat) : seat.yaw, pitch: amount ? 0.1 : -0.1 }, 2600);
-  else if (seat) glideTo({ yaw: amount ? seat.side * 0.16 : seat.side * Math.PI / 2, pitch: amount ? 0.16 : -0.1 }, 2600);
+  if (seat) glideTo({ yaw: amount ? towards(seat) : atRest(seat), pitch: amount ? (seat.side === undefined ? 0.1 : 0.16) : -0.1 }, 2600);
   else if (amount) glideTo({ ...START.construct, z: START.construct.z + 0.4, pitch: innerWidth < innerHeight ? 0.02 : 0.05 }, 2600);
   else glideTo({ pitch: START.construct.pitch }, 2600);
 }
@@ -478,7 +503,7 @@ function lightTheRoom() { // the lamp fades, and the big screen takes over as th
   lamp.color.set(usual.colour); if (d > 0.7) lamp.color.lerp(point3.setRGB(g.r / bright, g.g / bright, g.b / bright), S(0.7, 1, d));
   scene.environmentIntensity = usual.sky * (1 - d) + d * (0.035 + 0.1 * bright * cinema.wide);
   followVisitor.dark.value = d; followVisitor.glow.value.copy(g).multiplyScalar(cinema.wide);
-  if (!(inVR() && seat) && turned !== cinema.turn) { turnChairs(cinema.turn); seatPeople(); if (builder.room && (turned === 0 || turned === 1)) { firm = null; paintLater(0); } if (!flying && !hands.some((h) => h.remote)) { tv.remote.position.copy(remoteHome); tv.remote.quaternion.copy(remoteTurn); } }
+  if (!(inVR() && seat) && turned !== cinema.turn) { turnChairs(cinema.turn); seatPeople(); if (builder.room && (turned === 0 || turned === 1)) paintLater(0); restRemote(); }
   followVisitor.shade.value = Math.abs(turned * 2 - 1); if (place === 'construct') followVisitor.shadow(builder.room && ownReady ? ownShadow.picture : turned > 0.5 ? shadows.show : shadows.construct);
   tv.switchedOff(cinema.off);
   blink.material.color.lerpColors(white, black, d); markerPaint.color.lerpColors(ink, chalk, d); arc.material.color.copy(markerPaint.color); for (const h of hands) h.ray.material.color.copy(markerPaint.color);
@@ -520,13 +545,13 @@ function walkTo(p) {
   glideTo({ x: t.x, z: t.z, eyes: STANDING_EYES });
   showButtons();
 }
-const inFrontOf = (c) => c.front?.clone() ?? new THREE.Vector3(c.side * 0.38, 0, 0.35);
+const inFrontOf = (c) => c.front.clone();
 function standUp() { if (seat) walkTo(inFrontOf(seat)); }
 function showButtons() {
   $('stand').hidden = !seat;
   const here = place === 'dressing';
-  $('enter').hidden = !here; $('music').hidden = !here; $('music').textContent = gramophone.playing ? 'Music off' : 'Music on'; $('lounge').hidden = !here || ROOMS.lounge.settings.see !== 'everyone'; for (const b of ['back', 'leather', 'character', 'sound', 'show']) $(b).hidden = here || (cinema.showing && (b === 'leather' || b === 'character'));
-  if (!hasCinema()) $('show').hidden = true; $('build').hidden = !canOpen();
+  $('enter').hidden = $('music').hidden = $('hour').hidden = !here; $('music').textContent = radio.playing ? 'Music off' : 'Music on'; $('lounge').hidden = !here || ROOMS.lounge.settings.see !== 'everyone'; for (const b of ['back', 'leather', 'character', 'sound', 'show']) $(b).hidden = here || (cinema.showing && (b === 'leather' || b === 'character'));
+  if (!hasCinema()) $('show').hidden = true; if (!tv.group.visible && !cinema.showing) $('sound').hidden = true; if (!chairs.some((c) => c.group.visible)) $('leather').hidden = $('character').hidden = true; $('build').hidden = !canOpen();
   for (const i of [0, 1]) $('own' + i).hidden = !here || !memory.rooms[i];
   $('next').hidden = here || !cinema.showing || cinema.film < 0;
   $('show').textContent = cinema.showing ? 'Back to the TV' : 'Cinema';
@@ -538,7 +563,7 @@ function showButtons() {
   if (cinema.showing) { $('hint').textContent = (touchScreen ? 'Tap' : 'Click') + (cinema.film < 0 ? ' a film to watch it, or a chair for the best seat.' : ' the screen to pause or change film, or a chair for the best seat.'); return; }
   $('hint').textContent = seat
     ? 'Drag to look around. ' + (touchScreen ? 'Tap' : 'Click') + ' the other chair or the floor to move.'
-    : (touchScreen ? 'Drag to look around. Tap' : 'Drag to look around. Click') + ' the floor to walk, a chair to sit, or the TV to hear it.' + (hasCinema() ? ' Its remote opens the cinema.' : room === 'construct' ? ' Open the toolkit to make a room of your own.' : '');
+    : (touchScreen ? 'Drag to look around. Tap' : 'Drag to look around. Click') + ' the floor to walk, a chair to sit' + (tv.group.visible ? ', or the TV to hear it.' : '.') + (hasCinema() ? (tv.group.visible ? ' Its remote opens the cinema.' : ' The Cinema button opens the big screen.') : room === 'construct' ? ' Open the toolkit to make a room of your own.' : '');
 }
 
 const caster = new THREE.Raycaster(), localRay = new THREE.Ray(), hit = new THREE.Vector3();
@@ -559,23 +584,25 @@ function pick(e) {
     if (d < near) { near = d; best = { chair: c }; }
   }
   localRay.copy(caster.ray).applyMatrix4(tvInverse);
-  if (localRay.intersectBox(tv.box, hit) && hit.distanceTo(localRay.origin) < near) { near = hit.distanceTo(localRay.origin); best = { tv: true }; }
-  if (caster.ray.intersectBox(sign.box, hit) && hit.distanceTo(caster.ray.origin) < near + 0.3) best = { read: true };
-  if (hasCinema() && caster.ray.intersectBox(ticket.box, hit) && hit.distanceTo(caster.ray.origin) < near + 0.3) best = { show: true };
-  if (cinema.wide > 0.9 && !best) { const on = caster.intersectObject(cinema.mesh)[0]; if (on) best = { film: true, uv: on.uv }; }
-  if (caster.ray.distanceToPoint(tv.remote.position) < 0.07 && tv.remote.position.distanceTo(caster.ray.origin) < near + 0.6) best = { tv: true, remote: true };
+  if (tv.group.visible) {
+    if (localRay.intersectBox(tv.box, hit) && hit.distanceTo(localRay.origin) < near) { near = hit.distanceTo(localRay.origin); best = { tv: true }; }
+    if (localRay.intersectBox(sign.box, hit) && hit.distanceTo(localRay.origin) < near + 0.3) best = { read: true };
+    if (hasCinema() && localRay.intersectBox(ticket.box, hit) && hit.distanceTo(localRay.origin) < near + 0.3) best = { show: true };
   }
-  if (place === 'construct') { const thing = builder.look(caster.ray, near); if (thing?.thing.does === 'jukebox' && !cinema.active) return { juke: true, uv: builder.faceAt(thing.thing, caster.ray) }; if (thing && !best && !thing.thing.hung) return null; } // a block is in the way
+  if (cinema.wide > 0.9 && !best) { const on = caster.intersectObject(cinema.mesh)[0]; if (on) best = { film: true, uv: on.uv }; }
+  if (tv.remote.visible && caster.ray.distanceToPoint(tv.remote.position) < 0.07 && tv.remote.position.distanceTo(caster.ray.origin) < near + 0.6) best = { tv: true, remote: true };
+  }
+  if (place === 'construct') { const thing = builder.look(caster.ray, near, false); if (thing?.thing.does === 'jukebox' && !cinema.active) return { juke: true, style: thing.thing.recipe.player, uv: builder.faceAt(thing.thing, caster.ray) }; if (thing && !best && !thing.thing.hung) return null; } // a block is in the way
   if (best) return best;
   if (caster.ray.intersectPlane(ground, hit) && hit.distanceTo(caster.ray.origin) < 25) return { floor: hit.clone() };
   return null;
 }
 function hover(e) {
   const p = pick(e);
-  highlight(p?.chair ?? null); cinema.point(p?.film && p.uv); jukebox.point(p?.juke && p.uv); gramophone.point(p?.music && p.uv);
+  highlight(p?.chair ?? null); cinema.point(p?.film && p.uv); jukebox.point(p?.juke && p.uv, p?.style); radio.point(p?.music && p.uv);
   dressing.hover(p);
   tv.pointAt(p?.tv && !p.remote); tv.glow(p?.remote ? 0.5 : 0);
-  canvas.classList.toggle('over-chair', !!(p?.chair || p?.tv || p?.read || p?.show || p?.film || p?.juke || p?.music || p?.slot >= 0 || p?.door || p?.mirror));
+  canvas.classList.toggle('over-chair', !!(p?.chair || p?.tv || p?.read || p?.show || p?.film || p?.juke || p?.music || p?.light >= 0 || p?.slot >= 0 || p?.door || p?.mirror));
   marker.visible = !!p?.floor;
   if (p?.floor) marker.position.copy(pushOut(p.floor)).setY(0.004);
   wake();
@@ -597,7 +624,7 @@ canvas.addEventListener('pointerdown', (e) => {
   try { canvas.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
   if (!fingers.size) { travelled = 0; multi = false; }
   fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  if (builder.open && fingers.size === 1) { pick(e); const found = builder.look(caster.ray); if (found) { builder.lift(found.thing, caster.ray); drawPanel(); wake(); } }
+  if (builder.open && fingers.size === 1) { pick(e); const found = builder.look(caster.ray); if (found && !(seat && found.thing.group === seat.group)) { builder.lift(found.thing, caster.ray); drawPanel(); wake(); } }
   if (fingers.size === 2) { multi = true; pinch = spreadOf(); }
 });
 canvas.addEventListener('pointermove', (e) => {
@@ -625,7 +652,7 @@ const lift = (e) => {
   if (e.type !== 'pointerup' || travelled >= 7 || multi || inVR()) return;
   const p = pick(e);
   if (builder.open) { if (builder.chosen) builder.choose(null); if (p?.floor) walkTo(p.floor); return; }
-  if (p?.juke) jukebox.press(p.uv); else if (p?.read) readManifesto(); else if (p?.show) toggleShow(); else if (p?.film) cinema.press(p.uv); else if (p?.dressing) useDressing(p); else if (p?.remote && hasCinema()) toggleShow(); else if (p?.tv) switchSound(); else if (p?.chair) sit(p.chair); else if (p?.floor) walkTo(p.floor);
+  if (p?.juke) jukebox.press(p.uv, p.style); else if (p?.read) readManifesto(); else if (p?.show) toggleShow(); else if (p?.film) cinema.press(p.uv); else if (p?.dressing) useDressing(p); else if (p?.remote && hasCinema()) toggleShow(); else if (p?.tv) switchSound(); else if (p?.chair) sit(p.chair); else if (p?.floor) walkTo(p.floor);
 };
 canvas.addEventListener('pointerup', lift);
 canvas.addEventListener('pointercancel', lift);
@@ -650,8 +677,7 @@ addEventListener('keydown', (e) => {
   if (place === 'construct') {
     if (e.code === 'KeyB' && !e.repeat && canOpen()) builder.toggle();
     if (builder.open) return;
-    if (e.code === 'Digit1') sit(chairs[0]);
-    if (e.code === 'Digit2') sit(chairs[1]);
+    const c = { Digit1: chairs[0], Digit2: chairs[1] }[e.code]; if (c?.group.visible) sit(c);
     if (e.code === 'KeyZ' && !e.repeat) switchLeather();
     if (e.code === 'KeyC' && !e.repeat) nextCharacter();
     if (e.code === 'KeyM' && !e.repeat) switchSound();
@@ -766,7 +792,7 @@ function within(h, things, trigger) { // the instructions card only answers to t
   const ray = straight(h);
   for (const mesh of trigger ? [board.mesh] : [board.mesh, card]) if (panes.look(mesh, ray) && panes.holding !== mesh) return { pane: mesh, ray: ray.clone(), button: mesh === board.mesh && !!board.look(ray)?.id };
   if (!things || !canBuild() || builder.holding) return null;
-  const found = builder.look(ray, 8); return found && found.thing !== seat ? { thing: found.thing, ray: ray.clone() } : null;
+  const found = builder.look(ray, 8); return found && !(seat && found.thing.group === seat.group) ? { thing: found.thing, ray: ray.clone() } : null;
 }
 function hold(h, g, by) {
   if (g.pane ? panes.holding : builder.holding) return;
@@ -781,7 +807,7 @@ const reach = new THREE.Vector3(), point = new THREE.Vector3(), turn = new THREE
 let flying = null;
 // Close enough to grab, or pointed at from anywhere nearby.
 function canReach(h) {
-  if (place !== 'construct' || hands.some((o) => o.remote)) return false;
+  if (place !== 'construct' || !tv.remote.visible || hands.some((o) => o.remote)) return false;
   h.aim.getWorldPosition(reach);
   point.copy(tv.remote.position).sub(reach);
   const far = point.length();
@@ -830,9 +856,9 @@ function moveHands(dt) {
 
 // A short written welcome, shown until the first jump.
 const GREETING = {
-  dressing: ['Welcome. First, choose who you are.', 'Hold the trigger, point at an outfit and let go.', 'Point at the floor to move, and see yourself in the mirror.', 'Then point at a door: the construct is on the right,', 'and the Zebra Lounge is on the left.', 'The gramophone on your right plays the music.'],
-  construct: ['Hold the trigger and point at the floor or a chair.', 'Let go to move there, or to sit down.', 'Push a thumbstick sideways to turn. Press it in for the toolkit.', 'Press A or X to switch the chairs.', 'Squeeze the grip to hold the TV remote.', 'Trigger for sound, thumbstick for volume.', 'In the toolkit, hold the trigger to drag or flick things.', 'Hold B or Y to go back to the dressing room.'],
-  lounge: ['Hold the trigger and point at the floor or a chair.', 'Let go to move there, or to sit down.', 'Push a thumbstick left or right to turn.', 'Press A or X to switch the chairs.', 'Squeeze the grip to pick up the TV remote. With it:', 'trigger for sound, thumbstick for volume, A or X for the cinema.', 'Hold B or Y to go back to the dressing room.'],
+  dressing: ['Welcome to The Wood between the Worlds.', 'First, choose who you are: hold the trigger,', 'point at an outfit and let go. Point at the floor to move.', 'Then point at a door: the construct is on the right,', 'and the Zebra Lounge is on the left.', 'The wireless plays the music, and the brass switch', 'to the left of the mirror turns day into night.'],
+  construct: ['Hold the trigger and point at the floor or a chair.', 'Let go to move there, or to sit down.', 'Push a thumbstick sideways to turn. Press it in for the toolkit.', 'Press A or X to switch the chairs.', 'Squeeze the grip to hold the TV remote.', 'Trigger for sound, thumbstick for volume.', 'In the toolkit, hold the trigger to drag or flick things.', 'Hold B or Y for The Wood between the Worlds.'],
+  lounge: ['Hold the trigger and point at the floor or a chair.', 'Let go to move there, or to sit down.', 'Push a thumbstick sideways to turn. Press it in for the toolkit.', 'Press A or X to switch the chairs.', 'Squeeze the grip to pick up the TV remote. With it:', 'trigger for sound, thumbstick for volume, A or X for the cinema.', 'Hold B or Y for The Wood between the Worlds.'],
 };
 const card = (() => {
   const c = document.createElement('canvas'); c.width = 1024; c.height = 710; const g = c.getContext('2d');
@@ -840,9 +866,9 @@ const card = (() => {
   const m = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 0.901), new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, toneMapped: false }));
   m.visible = false; m.renderOrder = 6; scene.add(m);
   m.write = (where) => {
-    g.clearRect(0, 0, 1024, 710); g.fillStyle = '#5a4a48'; g.textAlign = 'center'; g.font = '600 46px system-ui, sans-serif';
-    const lines = GREETING[where]; lines.forEach((l, i) => g.fillText(l, 512, 85 + i * 80, 1000));
-    g.font = '500 34px system-ui, sans-serif'; g.fillText(`Version ${document.documentElement.dataset.version}`, 512, 85 + lines.length * 80 + 10); t.needsUpdate = true;
+    g.clearRect(0, 0, 1024, 710); g.fillStyle = 'rgba(247,241,230,.95)'; g.beginPath(); g.roundRect(6, 6, 1012, 698, 26); g.fill(); g.strokeStyle = '#a58450'; g.lineWidth = 6; g.stroke(); g.fillStyle = '#4a2c22'; g.textAlign = 'center'; g.font = '600 46px system-ui, sans-serif';
+    const lines = GREETING[where]; const gap = Math.min(80, 545 / (lines.length - 1)); lines.forEach((l, i) => g.fillText(l, 512, 82 + i * gap, 960));
+    g.font = '500 34px system-ui, sans-serif'; g.fillText(`Version ${document.documentElement.dataset.version}`, 512, 678); t.needsUpdate = true;
   };
   return m;
 })();
@@ -850,7 +876,7 @@ const greeted = new Set();
 function welcome({ x, z, yaw = 0 }) { // once for each place
   if (cinema.active || builder.open) return;
   const here = place === 'dressing' ? place : room === 'lounge' ? room : 'construct'; if (greeted.has(here)) return; greeted.add(here); card.write(here);
-  // in the dressing room it hangs to the left, clear of the mirror
+  // in the Wood it hangs to the left, clear of the mirror
   const turn = yaw + (place === 'dressing' ? 0.75 : 0), far = 1.7;
   card.position.set(x - Math.sin(turn) * far, seat ? 1.68 : 1.82, z - Math.cos(turn) * far); card.rotation.y = turn; card.visible = true;
 }
@@ -876,7 +902,7 @@ function land() {
   if (target.thing) { builder.choose(target.thing); return; }
   if (target.read) { readManifesto(); return; }
   if (target.show) { card.visible = false; toggleShow(); return; }
-  if (target.juke) { jukebox.press(target.uv); return; }
+  if (target.juke) { jukebox.press(target.uv, target.style); return; }
   if (target.film) { cinema.press(target.uv); return; }
   if (target.dressing) { card.visible = false; useDressing(target); return; }
   if (target.tv) { switchSound(); return; }
@@ -896,7 +922,7 @@ function aimArc(h) {
     if (target) { const end = p?.at ?? found.at; path.push(from.x, from.y, from.z, end.x, end.y, end.z); }
   }
   if (place === 'construct' && !builder.open && !cinema.active) { // so is a jukebox, whose buttons are small
-    const found = builder.look(straight(h), 5); if (found?.thing.does === 'jukebox') { target = { juke: true, uv: builder.faceAt(found.thing, farRay) }; path.push(from.x, from.y, from.z, found.at.x, found.at.y, found.at.z); }
+    const found = builder.look(straight(h), 5); if (found?.thing.does === 'jukebox') { target = { juke: true, style: found.thing.recipe.player, uv: builder.faceAt(found.thing, farRay) }; path.push(from.x, from.y, from.z, found.at.x, found.at.y, found.at.z); }
   }
   if (place === 'dressing') { const m = dressing.musicAt(straight(h)); if (m && m.far < 5) { target = { dressing: true, ...m }; path.push(from.x, from.y, from.z, m.at.x, m.at.y, m.at.z); } }
   // The big screen is further away than the curved beam can reach, so there the beam runs straight.
@@ -904,8 +930,9 @@ function aimArc(h) {
     farRay.origin.copy(from); farRay.direction.copy(dir).normalize();
     const film = at.copy(farRay.direction).multiplyScalar((BIG.z - from.z) / farRay.direction.z).add(from);
     if (farRay.direction.z < 0 && Math.abs(film.x) < BIG.w / 2 && Math.abs(film.y - BIG.y) < BIG.h / 2) {
-      target = farRay.intersectBox(ticket.box, local) ? { show: true } : farRay.intersectBox(sign.box, local) ? { read: true } : { film: true, uv: { x: film.x / BIG.w + 0.5, y: (film.y - BIG.y) / BIG.h + 0.5 } };
-      if (!target.film) film.copy(local);
+      const near = localRay.copy(farRay).applyMatrix4(tvInverse), on = (b) => tv.group.visible && near.intersectBox(b, local);
+      target = on(ticket.box) ? { show: true } : on(sign.box) ? { read: true } : { film: true, uv: { x: film.x / BIG.w + 0.5, y: (film.y - BIG.y) / BIG.h + 0.5 } };
+      if (!target.film) film.copy(local).applyMatrix4(tv.group.matrixWorld);
       path.push(from.x, from.y, from.z, film.x, film.y, film.z);
     }
   }
@@ -916,15 +943,16 @@ function aimArc(h) {
     path.push(at.x, at.y, at.z);
     if (place === 'dressing') { const d = dressing.touch(at); if (d) target = { dressing: true, ...d }; } else {
     for (const c of allSeats()) if (!builder.open && c !== seat && (c.box ?? BOX).containsPoint(local.copy(at).applyMatrix4(c.inverse))) target = { chair: c };
-    if (!target && builder.things.some((o) => !o.hung && o.space.containsPoint(at))) break; // a block is in the way
-    if (!target && sign.box.containsPoint(at)) target = { read: true };
-    if (!target && hasCinema() && ticket.box.containsPoint(at)) target = { show: true };
-    if (!target && tv.box.containsPoint(local.copy(at).applyMatrix4(tvInverse))) target = { tv: true };
+    if (!target && builder.things.some((o) => !o.hung && !o.kit && o.space.containsPoint(at))) break; // a block is in the way
+    if (!target && tv.group.visible) {
+      local.copy(at).applyMatrix4(tvInverse);
+      target = sign.box.containsPoint(local) ? { read: true } : hasCinema() && ticket.box.containsPoint(local) ? { show: true } : tv.box.containsPoint(local) ? { tv: true } : null;
+    }
     }
     if (!target && at.y <= 0) target = { floor: pushOut(at.clone().setY(0)) };
   }
   dots();
-  tv.pointAt(!!target?.tv); cinema.point(target?.film && target.uv); jukebox.point(target?.juke && target.uv); gramophone.point(target?.music && target.uv); board.point(target?.spot);
+  tv.pointAt(!!target?.tv); cinema.point(target?.film && target.uv); jukebox.point(target?.juke && target.uv, target?.style); radio.point(target?.music && target.uv); board.point(target?.spot);
   dressing.hover(target?.dressing ? target : null);
   highlight(target?.chair ?? null);
   marker.visible = !!target?.floor;
@@ -987,7 +1015,7 @@ function vrFrame(now, dt, frame) {
       const eyes = seat ? at.y : undefined;
       put({ x: at.x, z: at.z, yaw: rig.rotation.y + head.yaw - Math.sign(x) * Math.PI / 6, eyes });
     } else if (h.turned && Math.abs(x) < 0.3) h.turned = false;
-    const home = !!pad?.buttons[5]?.pressed; // B or Y: a press goes back to the start, holding it goes back to the dressing room
+    const home = !!pad?.buttons[5]?.pressed; // B or Y: a press goes back to the start, holding it goes back to the Wood
     if (home) { if (h.home !== true) { h.home = (h.home || 0) + dt; if (h.home > 0.9) { h.home = true; goTo('dressing'); } } }
     else { if (h.home && h.home !== true && !jump) jumpTo(VR_START[place], null); h.home = false; }
     const swap = !!pad?.buttons[4]?.pressed; // A or X: change the leather
@@ -1006,7 +1034,7 @@ function vrFrame(now, dt, frame) {
   if (busy) { // a beam from the hand to what it is holding
     straight(busy); path.length = 0; const o = builder.chosen; if (o) { o.space.getCenter(at); path.push(...farRay.origin.toArray(), ...at.toArray()); dots(); } marker.visible = false; board.point(null);
   } else if (aiming && !jump) aimArc(aiming);
-  else { board.point(null); cinema.point(null); jukebox.point(null); gramophone.point(null); arc.visible = marker.visible = false; target = null; highlight(null); tv.pointAt(false); dressing.hover(null); }
+  else { board.point(null); cinema.point(null); jukebox.point(null); radio.point(null); arc.visible = marker.visible = false; target = null; highlight(null); tv.pointAt(false); dressing.hover(null); }
   for (const h of hands) h.ray.visible = !!h.source && h !== aiming && !h.remote;
   flyHome(now);
   moveHands(dt);
@@ -1015,7 +1043,7 @@ function vrFrame(now, dt, frame) {
   if (jump) {
     const t = (now - jump.start) / (jump.where ? 350 : 110); // slower when leaving a place, so the door can open
     if (t >= 1 && !jump.moved) { if (jump.where) arrive(jump.where);
-      if (jump.turnTo !== undefined) { turnChairs(jump.turnTo); jump.spot = seatSpot(jump.chair); tv.remote.parent === construct && !flying && (tv.remote.position.copy(remoteHome), tv.remote.quaternion.copy(remoteTurn)); }
+      if (jump.turnTo !== undefined) { turnChairs(jump.turnTo); jump.spot = seatSpot(jump.chair); restRemote(); }
       put(jump.spot); seat = jump.chair; seatPeople(); jump.moved = true; if (jump.where) welcome(jump.spot); showButtons(); }
     blink.material.opacity = clamp(t < 1 ? t : 2.2 - t, 0, 1);
     if (t > 2.2) jump = null;
@@ -1043,7 +1071,7 @@ function vrFrame(now, dt, frame) {
 const vr = $('vr');
 let session = null, busy = false;
 async function enterVR() {
-  cinema.prepare(); jukebox.prepare(); gramophone.prepare(); // this click is our chance to unlock sound
+  cinema.prepare(); jukebox.prepare(); radio.prepare(); // this click is our chance to unlock sound
   if (busy) return;
   if (session) { session.end(); return; }
   if (!window.isSecureContext) { $('hint').textContent = 'VR only works when the page address starts with https://'; return; }
@@ -1094,7 +1122,7 @@ function showPictures(now) {
 }
 
 // ---------- Go ----------
-gramophone.at(MUSIC); gramophone.prepare(); gramophone.at(MUSIC); firstTouch(); // some browsers let it play at once
+radio.at(MUSIC); radio.prepare(); radio.at(MUSIC); firstTouch(); // some browsers let it play at once
 for (const h of hands) h.ray.visible = false;
 resize();
 showButtons();
@@ -1106,6 +1134,7 @@ renderer.setAnimationLoop((time, frame) => {
   last = now;
   blendLeather(dt); showPictures(now / 1000);
   if (builder.tick(dt)) wake(200);
+  if (place === 'construct' && jukebox.playing && !calm.matches && builder.spin(dt)) wake(60);
   paintSome(now);
   if (inVR()) vrFrame(now, dt, frame); else screenFrame(now, dt);
 });

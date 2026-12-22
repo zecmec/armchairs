@@ -52,6 +52,7 @@ export function buildRoom(scene, shadow) {
   // Both follow the visitor, so there is never an edge to reach.
   const follow = (x, z) => { sky.position.set(x, 0, z); floor.position.set(x, 0, z); };
   follow.shadow = (picture) => { floor.material.uniforms.shadow.value = picture; };
+  follow.show = (yes) => { sky.visible = floor.visible = yes; }; // the Wood between the Worlds has walls and a floor of its own
   Object.assign(follow, { dark, shade, glow, floor: { tint, laid, walled, tile, ground } });
   return follow;
 }

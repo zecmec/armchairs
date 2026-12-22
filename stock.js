@@ -90,6 +90,6 @@ export const PICTURES = {
 };
 export const SONG_SHELVES = [['mine', 'Yours'], ['classical', 'Classical'], ['jazz', 'Jazz & ragtime']];
 export const PICTURE_SHELVES = [['mine', 'Yours'], ['painting', 'Modern art'], ['old', 'Older art'], ['photo', 'Photos']];
-// What the gramophone in the dressing room plays, in this order.
+// What the wireless in the Wood between the Worlds plays, in this order.
 export const EVENING = ['gymnopedie-1', 'bethena', 'clair-de-lune', 'mamanita', 'gnossienne-1', 'nocturne-9-2', 'weeping-blues', 'flaxen-hair', 'pleasant-moments', 'waltz-19', 'jelly-roll-blues', 'gymnopedie-3', 'nocturne-20', 'worried-lonesome', 'arabesque-1', 'chimes-blues', 'gnossienne-3', 'waltz-14', 'entertainer', 'goldberg-aria'].map((k) => SONGS.find((s) => s.id === `stock:${k}`));
 export const stockSong = (id) => SONGS.find((s) => s.id === id) ?? null;

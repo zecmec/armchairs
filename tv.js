@@ -285,6 +285,7 @@ function makeSpeaker() {
   const f = new THREE.Vector3(), u = new THREE.Vector3();
   return {
     ready, place, get ctx() { return ctx; },
+    move() { if (panner?.positionX) { panner.positionX.value = place.x; panner.positionY.value = place.y; panner.positionZ.value = place.z; } }, // after changing `place`
     time: () => (voice && !voice.paused && voice.readyState > 2 && !voice.seeking ? voice.currentTime : null),
     async on(at) {
       ready(); if (!ctx) return false;

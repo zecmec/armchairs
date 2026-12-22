@@ -12,6 +12,10 @@ const colour = (v) => (/^#[0-9a-f]{6}$/i.test(v) ? v : '#ffffff');
 
 export function checkItem(r) { // returns a clean copy with only the things we understand
   if (!r || typeof r.id !== 'string' || !/^[a-z0-9-]{1,40}$/.test(r.id)) throw new Error('the item needs a simple id');
+  if (r.player !== undefined) { // one of the built-in music players
+    if (!['jukebox', 'gramophone', 'wireless'].includes(r.player)) throw new Error(`${r.id}: unknown player`);
+    return { id: r.id, name: text(r.name, 40, 'Something'), kind: 'media', maker: text(r.maker, 40, 'Unknown'), does: 'jukebox', hang: false, player: r.player, parts: [] };
+  }
   if (!KINDS.includes(r.kind)) throw new Error(`${r.id}: unknown kind`);
   if (!Array.isArray(r.parts) || !r.parts.length || r.parts.length > MOST_PARTS) throw new Error(`${r.id}: needs 1 to ${MOST_PARTS} parts`);
   const out = { id: r.id, name: text(r.name, 40, 'Something'), kind: r.kind, maker: text(r.maker, 40, 'Unknown'), parts: r.parts.map((p) => {
