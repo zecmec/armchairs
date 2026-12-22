@@ -47,3 +47,6 @@ body.building #panel { display: none; }
 #toolkit.held { cursor: grabbing; user-select: none; }
 #toolkit .tabs button { flex: 1 1 28%; }
 #toolkit button.danger { background: #f9e2e2; border-color: #b3262e; color: #8c1f24; }
+#toolkit .warn { padding: 8px 10px; background: #fbeeda; border-radius: 6px; font-size: 13px; line-height: 1.35; color: #6b3a06; }
+#toolkit .tile.words { align-items: center; justify-content: center; min-height: 40px; font-size: 13px; }
+#toolkit .tile.words[aria-pressed="true"] { background: #5c1216; color: #fff; outline: none; }

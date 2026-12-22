@@ -4,7 +4,7 @@ import * as THREE from './lib/three.module.js';
 import { Builder } from './chair.js';
 import { withShading } from './tv.js';
 
-const PAINTS = ['cover', 'wood', 'brass', 'colour', 'glow'], SHAPES = ['box', 'cushion', 'cylinder', 'cone', 'ball', 'ring', 'ramp', 'wingback'], KINDS = ['seat', 'block', 'made'];
+const PAINTS = ['cover', 'wood', 'brass', 'colour', 'glow'], SHAPES = ['box', 'cushion', 'cylinder', 'cone', 'ball', 'ring', 'ramp', 'wingback'], KINDS = ['seat', 'block', 'made', 'media'], DOES = ['picture', 'jukebox'];
 export const MOST_PARTS = 48;
 const num = (v, a, b, or) => { const n = v === undefined ? or : Number(v); if (!Number.isFinite(n)) throw new Error('a number is missing or wrong'); return Math.min(b, Math.max(a, n)); };
 const text = (v, most, or) => (typeof v === 'string' && v.trim() ? v.trim().replace(/[<>]/g, '').slice(0, most) : or);
@@ -20,6 +20,10 @@ export function checkItem(r) { // returns a clean copy with only the things we u
     const three = (a, lo, hi, or) => [0, 1, 2].map((i) => num(a?.[i], lo, hi, or));
     return { shape: p.shape, size: three(p.size, 0.004, 6), at: three(p.at, -6, 6, 0), turn: three(p.turn, -360, 360, 0), paint: PAINTS.includes(p.paint) ? p.paint : 'colour', colour: colour(p.colour), round: num(p.round, 0, 0.2, 0) };
   }) };
+  if (r.kind === 'media') { // things that show or play your own files; `screen` is where, and hanging things have their middle at 0 and their back at z = 0
+    if (!DOES.includes(r.does)) throw new Error(`${r.id}: unknown use`);
+    out.does = r.does; out.hang = r.hang === true; out.screen = { size: [num(r.screen?.size?.[0], 0.05, 4), num(r.screen?.size?.[1], 0.05, 3)], at: [0, 1, 2].map((i) => num(r.screen?.at?.[i], -3, 3, 0)) };
+  }
   if (r.seat) out.seat = { eyes: num(r.seat.eyes, 0.7, 2.5, 1.17), at: [num(r.seat.at?.[0], -3, 3, 0), num(r.seat.at?.[1], -3, 3, 0)] };
   return out;
 }
@@ -56,7 +60,7 @@ export function itemShapes(recipe) {
     if (!g.index.count) return null;
     if (tints[k]) g.setAttribute('color', new THREE.Float32BufferAttribute(tints[k], 3));
     // undersides and low places get a little less light
-    const P = g.attributes.position, N = g.attributes.normal, dim = Float32Array.from({ length: P.count }, (_, i) => Math.min(1, 0.62 + 0.38 * Math.min(1, P.getY(i) / 0.35)) * (0.8 + 0.2 * Math.max(-1, N.getY(i))));
+    const P = g.attributes.position, N = g.attributes.normal, dim = Float32Array.from({ length: P.count }, (_, i) => (recipe.hang ? 0.9 : Math.min(1, 0.62 + 0.38 * Math.min(1, P.getY(i) / 0.35))) * (0.8 + 0.2 * Math.max(-1, N.getY(i))));
     const out = withShading(g, dim, dim); out.computeBoundingBox(); return out;
   });
 }

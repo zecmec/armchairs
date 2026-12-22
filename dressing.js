@@ -123,7 +123,8 @@ export function makeDressingRoom(shaded, leather, lampDirs, characters, version,
   const run = new THREE.Group(); group.add(run); build(buildRun(), run, RUN);
   const wings = [-1, 1].map((side) => { const g = new THREE.Group(); g.position.set(side * WING.x, 0, WING.z); g.rotation.y = -side * WING.turn; group.add(g); build(buildWing(), g); return g; });
   const hang = (id, name, wing, own) => { const hinge = new THREE.Group(); hinge.position.set(-DOOR.w / 2, 0.01, 0); wing.add(hinge); build(buildDoor(), hinge); return { id, name, wing, hinge, ajar: 0, own }; };
-  const doors = Object.entries(ROOMS).map(([id, r]) => hang(id, r.name, wings[r.door === 'left' ? 0 : 1]));
+  // A room that comes with the page has a door only if its settings let everyone see it.
+  const doors = Object.entries(ROOMS).filter(([, r]) => !r.settings || r.settings.see === 'everyone').map(([id, r]) => hang(id, r.name, wings[r.door === 'left' ? 0 : 1]));
   // Two more doors, further round, wait out of sight until you make rooms of your own.
   for (const side of [1, -1]) {
     const g = new THREE.Group(); g.position.set(side * OUTER.x, 0, OUTER.z); g.rotation.y = -side * OUTER.turn; g.visible = false; group.add(g); build(buildWing(), g); doors.push(hang('', '', g, true));

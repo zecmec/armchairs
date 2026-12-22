@@ -56,14 +56,17 @@ export function makeSurroundings(parent, floor, lamp, scene) { // floor: the sha
   const box = new THREE.Group(); box.visible = false; parent.add(box);
   for (let i = 0; i < 4; i++) { const g = new THREE.PlaneGeometry(HALF * 2, HEIGHT), uv = g.attributes.uv; for (let j = 0; j < uv.count; j++) uv.setX(j, uv.getX(j) * 8); const m = new THREE.Mesh(g, paint); m.rotation.y = i * Math.PI / 2; m.position.set(-Math.sin(i * Math.PI / 2) * HALF, HEIGHT / 2, -Math.cos(i * Math.PI / 2) * HALF); box.add(m); }
   const top = new THREE.Mesh(new THREE.PlaneGeometry(HALF * 2, HALF * 2).rotateX(Math.PI / 2), ceiling); top.position.y = HEIGHT; box.add(top);
+  let shade = [1, 1, 1];
+  const dim = (k) => { ceiling.color.setRGB(shade[0] * 0.80 * k, shade[1] * 0.76 * k, shade[2] * 0.68 * k); paint.emissive.setRGB(...shade).multiplyScalar(0.3 * k); };
   return {
+    dim(dark) { dim(1 - 0.985 * dark); }, // for the cinema
     get walled() { return box.visible; },
     set({ walls = 'none', floor: ground = 'none', light = 'day' }) {
       box.visible = !!WALL_ART[walls];
       if (box.visible) { paint.map = art('w' + walls, () => picture(512, 1024, WALL_ART[walls])); paint.emissiveMap = paint.map; paint.needsUpdate = true; }
       floor.walled.value = box.visible ? 1 : 0; const f = FLOOR_ART[ground]; floor.laid.value = f ? 1 : 0;
       if (f) { floor.ground.value = art('f' + ground, () => picture(1024, 1024, f[1])); floor.tile.value = f[0]; }
-      const l = LIGHTS[light] ?? LIGHTS.day; floor.tint.value.setRGB(...l.tint); lamp.intensity = l.lamp; lamp.color.set(l.colour); scene.environmentIntensity = l.sky; ceiling.color.setRGB(l.tint[0] * 0.80, l.tint[1] * 0.76, l.tint[2] * 0.68); paint.emissive.setRGB(...l.tint).multiplyScalar(0.3);
+      const l = LIGHTS[light] ?? LIGHTS.day; floor.tint.value.setRGB(...l.tint); lamp.intensity = l.lamp; lamp.color.set(l.colour); scene.environmentIntensity = l.sky; shade = l.tint; dim(1);
     },
   };
 }
